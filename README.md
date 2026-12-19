@@ -32,13 +32,13 @@ Plex sign-in, automatic home/away connection, library browsing (Listen Now, Libr
 Authors, Series, Collections, Genres, Narrators, Search), chapter-aware player (embedded M4B chapters or
 one file per chapter), 0.75–3× speed, sleep timer (minutes or end of chapter, with fade-out), smart rewind,
 lock screen / Control Center / AirPods controls, AirPlay, bookmarks with notes, offline downloads,
-mark as finished/unplayed, and progress sync with Plex.
+mark as finished/unplayed, progress sync with Plex, Siri & Shortcuts ("Resume Epilogue", "Play <book> in Epilogue", pause, sleep timer, bookmark), shake to extend the sleep timer, and listening statistics.
 
 ### Roadmap
 
 1. CarPlay (needs the CarPlay audio entitlement from Apple)
-2. Siri & Shortcuts (App Intents), Home/Lock Screen widgets
-3. Shake to extend the sleep timer, listening statistics
+2. Home/Lock Screen widgets and a Live Activity
+3. iCloud sync of Epilogue-only metadata, bookmarks and stats
 4. Apple Watch app
 5. Music playback (albums, playlists, queue, gapless)
 6. tvOS app

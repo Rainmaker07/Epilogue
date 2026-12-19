@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("player.skipBack") private var skipBack: Double = 15
     @AppStorage("player.skipForward") private var skipForward: Double = 30
     @AppStorage("player.smartRewind") private var smartRewind = true
+    @AppStorage("player.shakeExtend") private var shakeExtend = true
     @AppStorage("downloads.cellular") private var downloadOnCellular = false
     @State private var confirmSignOut = false
     @State private var confirmClearDownloads = false
@@ -16,6 +17,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        StatsView()
+                    } label: {
+                        Label("Listening Stats", systemImage: "chart.bar.xaxis")
+                    }
+                }
+
                 Section("Plex") {
                     LabeledContent("Account", value: model.user?.displayName ?? "—")
                     LabeledContent("Server", value: model.server?.name ?? "—")
@@ -38,6 +47,7 @@ struct SettingsView: View {
                         ForEach(intervals, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
                     }
                     Toggle("Smart rewind", isOn: $smartRewind)
+                    Toggle("Shake to extend sleep timer", isOn: $shakeExtend)
                 } header: {
                     Text("Playback")
                 } footer: {

@@ -25,6 +25,7 @@ final class AppModel {
     let overlays = OverlayStore()
     let progress = ProgressStore()
     let downloads = DownloadManager()
+    let stats = StatsStore()
     let bookmarks = BookmarkStore()
 
     @ObservationIgnored private var albums: [PlexMetadata] = []

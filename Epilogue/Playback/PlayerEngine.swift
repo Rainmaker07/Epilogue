@@ -55,6 +55,9 @@ final class PlayerEngine {
     @ObservationIgnored private var pausedAt: Date?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nowPlayingChapter = -1
+    @ObservationIgnored private var stats: StatsStore?
+    @ObservationIgnored private let shake = ShakeDetector()
+    @ObservationIgnored private var sleepMinutes = 30
 
     static var skipBackInterval: TimeInterval {
         let value = UserDefaults.standard.double(forKey: "player.skipBack")
@@ -64,6 +67,10 @@ final class PlayerEngine {
     static var skipForwardInterval: TimeInterval {
         let value = UserDefaults.standard.double(forKey: "player.skipForward")
         return value > 0 ? value : 30
+    }
+
+    static var shakeExtend: Bool {
+        UserDefaults.standard.object(forKey: "player.shakeExtend") as? Bool ?? true
     }
 
     static var smartRewind: Bool {
@@ -77,6 +84,7 @@ final class PlayerEngine {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
         configureRemoteCommands()
         observeAudioSession()
+        shake.onShake = { [weak self] in self?.handleShake() }
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main
         ) { [weak self] _ in
@@ -122,7 +130,7 @@ final class PlayerEngine {
             let start = startOverride ?? model.resumePosition(for: book, tracks: raw)
             load(
                 book: book, tracks: raw, server: server, startAt: start,
-                progressStore: model.progress, progressKey: model.key(book.id),
+                progressStore: model.progress, stats: model.stats, progressKey: model.key(book.id),
                 coverURL: model.imageURL(book.thumb, size: 1024),
                 localFile: { [downloads = model.downloads, key = model.key(book.id)] trackID in
                     downloads.localURL(bookKey: key, trackID: trackID)
@@ -135,7 +143,7 @@ final class PlayerEngine {
 
     private func load(
         book: Book, tracks raw: [PlexMetadata], server: PlexServer, startAt: TimeInterval,
-        progressStore: ProgressStore, progressKey: String, coverURL: URL?,
+        progressStore: ProgressStore, stats: StatsStore, progressKey: String, coverURL: URL?,
         localFile: (String) -> URL?
     ) {
         if self.book != nil { syncProgress(state: "stopped") }
@@ -143,6 +151,7 @@ final class PlayerEngine {
         self.book = book
         self.server = server
         self.progressStore = progressStore
+        self.stats = stats
         self.progressKey = progressKey
         self.coverURL = coverURL
         setSleepTimer(nil)
@@ -375,6 +384,7 @@ final class PlayerEngine {
         player.volume = 1
         switch mode {
         case .minutes(let minutes)?:
+            sleepMinutes = minutes
             sleepDeadline = Date().addingTimeInterval(TimeInterval(minutes * 60))
             sleepChapterEnd = nil
         case .endOfChapter?:
@@ -384,6 +394,25 @@ final class PlayerEngine {
             sleepDeadline = nil
             sleepChapterEnd = nil
         }
+        updateShakeMonitoring()
+    }
+
+    private func updateShakeMonitoring() {
+        if sleepMode != nil && Self.shakeExtend { shake.start() } else { shake.stop() }
+    }
+
+    /// Shaking the phone while a sleep timer runs starts it over (or moves it to the end of the next chapter).
+    private func handleShake() {
+        guard isPlaying, let mode = sleepMode, Self.shakeExtend else { return }
+        switch mode {
+        case .minutes:
+            setSleepTimer(.minutes(sleepMinutes))
+        case .endOfChapter:
+            guard let index = currentChapterIndex, index + 1 < chapters.count else { return }
+            sleepChapterEnd = chapters[index + 1].end
+            player.volume = 1
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     func stop() {
@@ -403,9 +432,12 @@ final class PlayerEngine {
 
     private func tick() {
         guard player.currentItem != nil, tracks.indices.contains(currentTrackIndex) else { return }
+        let previousPosition = position
         let local = player.currentTime().seconds
         if local.isFinite { position = tracks[currentTrackIndex].start + local }
         isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        let moved = position - previousPosition
+        if isPlaying, !isBuffering, moved > 0, moved < 3 { stats?.add(moved, bookKey: progressKey) }
         checkSleepTimer()
         if isPlaying, Date().timeIntervalSince(lastSync) > 15 { syncProgress(state: "playing") }
         if let index = currentChapterIndex, index != nowPlayingChapter {
@@ -448,6 +480,7 @@ final class PlayerEngine {
     private func syncProgress(state: String) {
         guard book != nil, tracks.indices.contains(currentTrackIndex) else { return }
         lastSync = Date()
+        stats?.flush()
         progressStore?.update(progressKey, position: position, duration: duration)
         guard let server else { return }
         let track = tracks[currentTrackIndex]

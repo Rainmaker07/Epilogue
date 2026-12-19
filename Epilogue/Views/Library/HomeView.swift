@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var showSettings = false
+    @State private var showStats = false
 
     var body: some View {
         ScrollView {
@@ -54,11 +55,22 @@ struct HomeView: View {
         }
         .navigationTitle("Listen Now")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showStats = true } label: { Image(systemName: "chart.bar.xaxis") }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showStats) {
+            NavigationStack {
+                StatsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showStats = false } }
+                    }
+            }
+        }
         .refreshable { await model.refresh() }
         .overlay {
             if model.books.isEmpty {
