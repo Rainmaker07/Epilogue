@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WidgetKit
 
 /// Everything Epilogue knows about your account, server and library.
 @MainActor @Observable
@@ -27,14 +28,21 @@ final class AppModel {
     let downloads = DownloadManager()
     let stats = StatsStore()
     let bookmarks = BookmarkStore()
+    @ObservationIgnored let cloud: CloudSync
 
     @ObservationIgnored private var albums: [PlexMetadata] = []
     @ObservationIgnored private var accountToken: String?
     private let defaults = UserDefaults.standard
 
+    init() {
+        cloud = CloudSync(overlays: overlays, progress: progress, bookmarks: bookmarks, stats: stats)
+        cloud.onRemoteChange = { [weak self] in self?.rebuildBooks() }
+    }
+
     // MARK: - Lifecycle
 
     func bootstrap() async {
+        cloud.start()
         accountToken = Keychain.get("plex.accountToken")
         guard let accountToken else { phase = .signedOut; return }
         Task { user = try? await PlexTV.user(token: accountToken) }
@@ -183,8 +191,34 @@ final class AppModel {
                 $0.sortName.localizedStandardCompare($1.sortName) == .orderedAscending
             }
             rebuildBooks()
+            updateWidgets()
         } catch {
             if books.isEmpty { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Publishes the shelf shown by Home Screen and Lock Screen widgets.
+    func updateWidgets() {
+        guard server != nil, !books.isEmpty else { return }
+        let shelf = Array((continueListening.isEmpty ? recentlyAdded : continueListening).prefix(4))
+        let entries: [(WidgetBook, URL?)] = shelf.map { book in
+            let item = WidgetBook(
+                id: book.id,
+                title: book.title,
+                author: book.author,
+                fraction: progressFraction(book),
+                remaining: remainingTime(book).map { TimeFormat.duration($0) + " left" },
+                cover: "cover-\(book.id).jpg"
+            )
+            return (item, imageURL(book.thumb, size: 300))
+        }
+        Task {
+            for (item, url) in entries {
+                guard let name = item.cover, !SharedStorage.coverExists(name), let url else { continue }
+                if let image = await ImagePipeline.shared.image(for: url) { SharedStorage.saveCover(image, name: name) }
+            }
+            SharedStorage.saveSnapshot(WidgetSnapshot(books: entries.map { $0.0 }, updated: Date()))
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 

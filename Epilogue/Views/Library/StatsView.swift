@@ -96,10 +96,10 @@ struct StatsView: View {
     }
 
     private var topBooks: [BookStat] {
-        let stats = model.stats
+        let totals = model.stats.bookSeconds
         var items: [BookStat] = []
         for book in model.books {
-            let seconds = stats.data.books[model.key(book.id)] ?? 0
+            let seconds = totals[model.key(book.id)] ?? 0
             if seconds > 0 { items.append(BookStat(book: book, seconds: seconds)) }
         }
         items.sort { $0.seconds > $1.seconds }

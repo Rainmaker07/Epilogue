@@ -11,11 +11,13 @@ struct BookOverlay: Codable, Hashable {
     var tags: [String] = []
     var language: String?
     var notes: String?
+    /// Last edit time; the newest edit wins when syncing between devices.
+    var modified: Date = .distantPast
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
-        case subtitle, authorOverride, narrators, series, seriesIndex, tags, language, notes
+        case subtitle, authorOverride, narrators, series, seriesIndex, tags, language, notes, modified
     }
 
     init(from decoder: Decoder) throws {
@@ -28,6 +30,7 @@ struct BookOverlay: Codable, Hashable {
         tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         language = try c.decodeIfPresent(String.self, forKey: .language)
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
+        modified = try c.decodeIfPresent(Date.self, forKey: .modified) ?? .distantPast
     }
 
     var isEmpty: Bool {
@@ -68,6 +71,7 @@ enum AppFiles {
 @MainActor @Observable
 final class OverlayStore {
     private(set) var overlays: [String: BookOverlay]
+    @ObservationIgnored var onChange: (() -> Void)?
 
     init() {
         overlays = AppFiles.load([String: BookOverlay].self, from: "overlays.json") ?? [:]
@@ -78,14 +82,33 @@ final class OverlayStore {
     }
 
     func set(_ overlay: BookOverlay, for key: String) {
-        overlays[key] = overlay.isEmpty ? nil : overlay
+        var stamped = overlay
+        stamped.modified = Date()
+        overlays[key] = stamped   // kept even when empty, so a clear syncs to other devices
         AppFiles.save(overlays, to: "overlays.json")
+        onChange?()
+    }
+
+    func exportData() -> Data? { try? JSONEncoder().encode(overlays) }
+
+    /// Merges another device's overlays; the newer edit per book wins. Returns true if anything changed.
+    func merge(_ data: Data) -> Bool {
+        guard let remote = try? JSONDecoder().decode([String: BookOverlay].self, from: data) else { return false }
+        var changed = false
+        for (key, value) in remote {
+            if let local = overlays[key], local.modified >= value.modified { continue }
+            overlays[key] = value
+            changed = true
+        }
+        if changed { AppFiles.save(overlays, to: "overlays.json") }
+        return changed
     }
 }
 
 @MainActor @Observable
 final class ProgressStore {
     private(set) var records: [String: ProgressRecord]
+    @ObservationIgnored var onChange: (() -> Void)?
 
     init() {
         records = AppFiles.load([String: ProgressRecord].self, from: "progress.json") ?? [:]
@@ -96,10 +119,28 @@ final class ProgressStore {
     func update(_ key: String, position: TimeInterval, duration: TimeInterval, finished: Bool = false) {
         records[key] = ProgressRecord(position: position, duration: duration, updatedAt: Date(), finished: finished)
         AppFiles.save(records, to: "progress.json")
+        onChange?()
     }
 
+    /// Resets a book to unplayed. Stored as a fresh zero record so the reset syncs to other devices.
     func remove(_ key: String) {
-        records[key] = nil
+        let duration = records[key]?.duration ?? 0
+        records[key] = ProgressRecord(position: 0, duration: duration, updatedAt: Date(), finished: false)
         AppFiles.save(records, to: "progress.json")
+        onChange?()
+    }
+
+    func exportData() -> Data? { try? JSONEncoder().encode(records) }
+
+    func merge(_ data: Data) -> Bool {
+        guard let remote = try? JSONDecoder().decode([String: ProgressRecord].self, from: data) else { return false }
+        var changed = false
+        for (key, value) in remote {
+            if let local = records[key], local.updatedAt >= value.updatedAt { continue }
+            records[key] = value
+            changed = true
+        }
+        if changed { AppFiles.save(records, to: "progress.json") }
+        return changed
     }
 }

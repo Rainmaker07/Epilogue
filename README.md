@@ -32,17 +32,14 @@ Plex sign-in, automatic home/away connection, library browsing (Listen Now, Libr
 Authors, Series, Collections, Genres, Narrators, Search), chapter-aware player (embedded M4B chapters or
 one file per chapter), 0.75–3× speed, sleep timer (minutes or end of chapter, with fade-out), smart rewind,
 lock screen / Control Center / AirPods controls, AirPlay, bookmarks with notes, offline downloads,
-mark as finished/unplayed, progress sync with Plex, Siri & Shortcuts ("Resume Epilogue", "Play <book> in Epilogue", pause, sleep timer, bookmark), shake to extend the sleep timer, and listening statistics.
+mark as finished/unplayed, progress sync with Plex, iCloud sync of Epilogue-only data (metadata overlays, bookmarks, progress, stats), Home/Lock Screen widgets, a sleep-timer Live Activity, Siri & Shortcuts ("Resume Epilogue", "Play <book> in Epilogue", pause, sleep timer, bookmark), shake to extend the sleep timer, and listening statistics.
 
 ### Roadmap
 
-1. CarPlay (needs the CarPlay audio entitlement from Apple)
-2. Home/Lock Screen widgets and a Live Activity
-3. iCloud sync of Epilogue-only metadata, bookmarks and stats
-4. Apple Watch app
-5. Music playback (albums, playlists, queue, gapless)
-6. tvOS app
-7. Optional Audiobookshelf back end
+1. Music playback (albums, playlists, queue, gapless)
+2. tvOS app
+3. Apple Watch app
+4. Optional Audiobookshelf back end
 
 ## Builds (GitHub Actions, macOS runners)
 
@@ -54,6 +51,13 @@ Nothing builds automatically. A build runs only when:
 
 The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 Every build also regenerates `Epilogue.xcodeproj` and commits it back to the branch, so after a `git pull` you can open it in Xcode directly (no XcodeGen needed). Choose your team and a unique bundle ID under Signing & Capabilities, then run on your iPhone.
+
+### iCloud, widgets and App Groups
+
+The bundle ID is defined once, as `EPILOGUE_BUNDLE_ID` in `project.yml`. The widget extension uses
+`<bundle id>.widgets`, the App Group is `group.<bundle id>`, and iCloud key-value storage uses the app's own ID.
+With automatic signing, Xcode (or CI, using your App Store Connect key) registers these for you.
+In Xcode, pick your team on **both** targets (Epilogue and EpilogueWidgets) under Signing & Capabilities.
 
 ### TestFlight setup (one time)
 

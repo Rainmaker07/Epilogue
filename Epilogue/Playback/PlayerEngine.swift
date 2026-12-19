@@ -58,6 +58,7 @@ final class PlayerEngine {
     @ObservationIgnored private var stats: StatsStore?
     @ObservationIgnored private let shake = ShakeDetector()
     @ObservationIgnored private var sleepMinutes = 30
+    @ObservationIgnored private let activities = LiveActivityManager()
 
     static var skipBackInterval: TimeInterval {
         let value = UserDefaults.standard.double(forKey: "player.skipBack")
@@ -67,6 +68,10 @@ final class PlayerEngine {
     static var skipForwardInterval: TimeInterval {
         let value = UserDefaults.standard.double(forKey: "player.skipForward")
         return value > 0 ? value : 30
+    }
+
+    static var liveActivityEnabled: Bool {
+        UserDefaults.standard.object(forKey: "player.liveActivity") as? Bool ?? true
     }
 
     static var shakeExtend: Bool {
@@ -230,6 +235,7 @@ final class PlayerEngine {
             let image = await ImagePipeline.shared.image(for: coverURL)
             guard token == self.generation else { return }
             self.artwork = image
+            if let image { SharedStorage.saveCover(image, name: "now-playing.jpg") }
             self.updateNowPlaying()
         }
     }
@@ -395,6 +401,7 @@ final class PlayerEngine {
             sleepChapterEnd = nil
         }
         updateShakeMonitoring()
+        refreshLiveActivity()
     }
 
     private func updateShakeMonitoring() {
@@ -403,7 +410,14 @@ final class PlayerEngine {
 
     /// Shaking the phone while a sleep timer runs starts it over (or moves it to the end of the next chapter).
     private func handleShake() {
-        guard isPlaying, let mode = sleepMode, Self.shakeExtend else { return }
+        guard isPlaying, sleepMode != nil, Self.shakeExtend else { return }
+        extendSleepTimer()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    /// Restarts a minutes timer, or moves an end-of-chapter timer to the end of the next chapter.
+    func extendSleepTimer() {
+        guard let mode = sleepMode else { return }
         switch mode {
         case .minutes:
             setSleepTimer(.minutes(sleepMinutes))
@@ -411,8 +425,43 @@ final class PlayerEngine {
             guard let index = currentChapterIndex, index + 1 < chapters.count else { return }
             sleepChapterEnd = chapters[index + 1].end
             player.volume = 1
+            refreshLiveActivity()
         }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    // MARK: - Live Activity
+
+    private var sleepEndDate: Date? {
+        if let sleepDeadline { return sleepDeadline }
+        if let sleepChapterEnd {
+            return Date().addingTimeInterval(max(0, (sleepChapterEnd - position) / Double(max(rate, 0.1))))
+        }
+        return nil
+    }
+
+    private func refreshLiveActivity() {
+        guard let book, let end = sleepEndDate, Self.liveActivityEnabled else {
+            activities.end()
+            return
+        }
+        let chapter = currentChapter
+        let chapterStart = chapter?.start ?? 0
+        let chapterEnd = chapter?.end ?? duration
+        let elapsed = max(0, position - chapterStart)
+        let left = max(0, chapterEnd - position)
+        let speed = Double(max(rate, 0.1))
+        let now = Date()
+        activities.update(
+            attributes: PlaybackActivityAttributes(bookTitle: book.title, author: book.author, coverName: "now-playing.jpg"),
+            state: PlaybackActivityAttributes.ContentState(
+                chapter: chapter?.title ?? book.title,
+                isPlaying: isPlaying,
+                sleepEnd: end,
+                progressStart: isPlaying ? now.addingTimeInterval(-elapsed / speed) : nil,
+                progressEnd: isPlaying ? now.addingTimeInterval(left / speed) : nil,
+                fraction: min(1, max(0, elapsed / max(1, chapterEnd - chapterStart)))
+            )
+        )
     }
 
     func stop() {
@@ -497,8 +546,10 @@ final class PlayerEngine {
     private func updateNowPlaying() {
         guard let book else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            activities.end()
             return
         }
+        defer { refreshLiveActivity() }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: book.author,

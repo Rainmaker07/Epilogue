@@ -11,6 +11,7 @@ struct EpilogueApp: App {
                 .environment(context.player)
                 .tint(Color.accentColor)
                 .task { context.start() }
+                .onOpenURL { url in Task { await context.open(url) } }
         }
     }
 }
@@ -28,6 +29,14 @@ final class AppContext {
         guard !started else { return }
         started = true
         Task { await model.bootstrap() }
+    }
+
+    /// Handles `epilogue://play/<book id>` links from widgets.
+    func open(_ url: URL) async {
+        guard url.scheme == "epilogue", url.host == "play" else { return }
+        let id = url.pathComponents.dropFirst().first ?? ""
+        guard await ensureReady(), let book = model.book(id) else { return }
+        await player.start(book, model: model)
     }
 
     /// Waits until the library has loaded (used when an intent launches the app in the background).
@@ -78,7 +87,9 @@ struct RootView: View {
             Text(model.errorMessage ?? "")
         }
         .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase == .active, model.phase == .ready else { return }
+            guard model.phase == .ready else { return }
+            if newPhase == .background { model.updateWidgets() }
+            guard newPhase == .active else { return }
             Task {
                 await model.reconnectIfNeeded()
                 await model.refresh()

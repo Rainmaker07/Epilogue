@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage("player.skipForward") private var skipForward: Double = 30
     @AppStorage("player.smartRewind") private var smartRewind = true
     @AppStorage("player.shakeExtend") private var shakeExtend = true
+    @AppStorage("player.liveActivity") private var liveActivity = true
+    @AppStorage(CloudSync.enabledKey) private var iCloudSync = true
     @AppStorage("downloads.cellular") private var downloadOnCellular = false
     @State private var confirmSignOut = false
     @State private var confirmClearDownloads = false
@@ -48,10 +50,20 @@ struct SettingsView: View {
                     }
                     Toggle("Smart rewind", isOn: $smartRewind)
                     Toggle("Shake to extend sleep timer", isOn: $shakeExtend)
+                    Toggle("Sleep timer Live Activity", isOn: $liveActivity)
                 } header: {
                     Text("Playback")
                 } footer: {
                     Text("Smart rewind goes back a few seconds when you resume after a pause, longer the longer you've been away.")
+                }
+
+                Section {
+                    Toggle("Sync with iCloud", isOn: $iCloudSync)
+                    LabeledContent("Status", value: model.cloud.statusText)
+                } header: {
+                    Text("iCloud")
+                } footer: {
+                    Text("Syncs the data Epilogue stores itself (narrators, series, tags, notes, bookmarks, progress and stats) between your devices. Plex data syncs through Plex.")
                 }
 
                 Section {
@@ -74,6 +86,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .onChange(of: iCloudSync) { if iCloudSync { model.cloud.syncNow() } }
             .onChange(of: skipBack) { player.refreshRemoteSkipIntervals() }
             .onChange(of: skipForward) { player.refreshRemoteSkipIntervals() }
             .confirmationDialog("Sign out of Plex?", isPresented: $confirmSignOut, titleVisibility: .visible) {

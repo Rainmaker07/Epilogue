@@ -46,7 +46,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f Epilogue.xcodeproj Epilogue/Info.plist
+          git add -f Epilogue.xcodeproj Epilogue/Info.plist EpilogueWidgets/Info.plist Config
           if git diff --cached --quiet; then
             echo "Xcode project already up to date."
           else
@@ -61,6 +61,8 @@ jobs:
           path: |
             Epilogue.xcodeproj
             Epilogue/Info.plist
+            EpilogueWidgets/Info.plist
+            Config
 
       - name: Build (iOS Simulator, unsigned)
         run: |
@@ -143,7 +145,7 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$TEAM_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            EPILOGUE_BUNDLE_ID="$BUNDLE_ID" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           grep -q "ARCHIVE SUCCEEDED" archive.log
