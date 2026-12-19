@@ -1,0 +1,455 @@
+import Foundation
+import Observation
+
+/// Everything Epilogue knows about your account, server and library.
+@MainActor @Observable
+final class AppModel {
+    enum Phase: Equatable {
+        case launching, signedOut, choosingServer, choosingLibrary, ready
+    }
+
+    var phase: Phase = .launching
+    var errorMessage: String?
+
+    private(set) var user: PlexUser?
+    private(set) var server: PlexServer?
+    private(set) var libraryID: String?
+    private(set) var libraryTitle: String?
+    private(set) var servers: [PlexResource] = []
+    private(set) var sections: [PlexDirectory] = []
+    private(set) var books: [Book] = []
+    private(set) var authors: [Author] = []
+    private(set) var isRefreshing = false
+    private(set) var isLoadingServers = false
+
+    let overlays = OverlayStore()
+    let progress = ProgressStore()
+    let downloads = DownloadManager()
+    let bookmarks = BookmarkStore()
+
+    @ObservationIgnored private var albums: [PlexMetadata] = []
+    @ObservationIgnored private var accountToken: String?
+    private let defaults = UserDefaults.standard
+
+    // MARK: - Lifecycle
+
+    func bootstrap() async {
+        accountToken = Keychain.get("plex.accountToken")
+        guard let accountToken else { phase = .signedOut; return }
+        Task { user = try? await PlexTV.user(token: accountToken) }
+
+        guard let saved = savedServer() else {
+            phase = .choosingServer
+            await loadServers()
+            return
+        }
+        server = saved
+        libraryID = defaults.string(forKey: "plex.libraryID")
+        libraryTitle = defaults.string(forKey: "plex.libraryTitle")
+        phase = libraryID == nil ? .choosingLibrary : .ready
+        await reconnectIfNeeded()
+        if phase == .ready { await refresh() } else { await loadSections() }
+    }
+
+    func signIn(token: String) async {
+        accountToken = token
+        Keychain.set(token, for: "plex.accountToken")
+        user = try? await PlexTV.user(token: token)
+        phase = .choosingServer
+        await loadServers()
+    }
+
+    func signOut() {
+        Keychain.set(nil, for: "plex.accountToken")
+        Keychain.set(nil, for: "plex.serverToken")
+        for key in ["plex.server", "plex.libraryID", "plex.libraryTitle"] { defaults.removeObject(forKey: key) }
+        accountToken = nil
+        user = nil
+        server = nil
+        libraryID = nil
+        libraryTitle = nil
+        books = []
+        authors = []
+        albums = []
+        phase = .signedOut
+    }
+
+    // MARK: - Server & library selection
+
+    func loadServers() async {
+        guard let accountToken else { return }
+        isLoadingServers = true
+        defer { isLoadingServers = false }
+        do {
+            servers = try await PlexTV.servers(token: accountToken)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func connect(to resource: PlexResource) async -> Bool {
+        guard let accountToken else { return false }
+        guard let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else {
+            errorMessage = PlexError.noReachableConnection.localizedDescription
+            return false
+        }
+        let connected = PlexServer(
+            name: resource.name,
+            machineIdentifier: resource.clientIdentifier,
+            baseURL: url,
+            token: resource.accessToken ?? accountToken
+        )
+        save(server: connected)
+        libraryID = nil
+        libraryTitle = nil
+        defaults.removeObject(forKey: "plex.libraryID")
+        phase = .choosingLibrary
+        await loadSections()
+        return true
+    }
+
+    func loadSections() async {
+        guard let server else { return }
+        do {
+            sections = try await server.sections().filter { $0.type == "artist" }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func selectLibrary(_ section: PlexDirectory) async {
+        libraryID = section.key
+        libraryTitle = section.title
+        defaults.set(section.key, forKey: "plex.libraryID")
+        defaults.set(section.title, forKey: "plex.libraryTitle")
+        books = []
+        authors = []
+        phase = .ready
+        await refresh()
+    }
+
+    func switchServer() async {
+        phase = .choosingServer
+        await loadServers()
+    }
+
+    func switchLibrary() async {
+        phase = .choosingLibrary
+        await loadSections()
+    }
+
+    /// Home vs. away: the best address for the server changes, so re-resolve it when the saved one is unreachable.
+    func reconnectIfNeeded() async {
+        guard let current = server, let accountToken else { return }
+        if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return }
+        guard let resources = try? await PlexTV.servers(token: accountToken),
+              let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
+              let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else { return }
+        var updated = current
+        updated.baseURL = url
+        updated.token = resource.accessToken ?? current.token
+        save(server: updated)
+    }
+
+    private func save(server: PlexServer) {
+        self.server = server
+        Keychain.set(server.token, for: "plex.serverToken")
+        var stored = server
+        stored.token = ""
+        if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: "plex.server") }
+    }
+
+    private func savedServer() -> PlexServer? {
+        guard let data = defaults.data(forKey: "plex.server"),
+              var stored = try? JSONDecoder().decode(PlexServer.self, from: data),
+              let token = Keychain.get("plex.serverToken") else { return nil }
+        stored.token = token
+        return stored
+    }
+
+    // MARK: - Library data
+
+    func refresh() async {
+        guard let server, let libraryID else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            async let albumRequest = server.items(section: libraryID, type: .album)
+            async let artistRequest = server.items(section: libraryID, type: .artist)
+            let (newAlbums, newArtists) = try await (albumRequest, artistRequest)
+            albums = newAlbums
+            authors = newArtists.map(Author.init(plex:)).sorted {
+                $0.sortName.localizedStandardCompare($1.sortName) == .orderedAscending
+            }
+            rebuildBooks()
+        } catch {
+            if books.isEmpty { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Reloads one book with its full metadata (list responses truncate tags).
+    func reloadBook(_ id: String) async {
+        guard let server, let fresh = try? await server.metadata(id) else { return }
+        if let index = albums.firstIndex(where: { $0.ratingKey == id }) {
+            albums[index] = fresh
+        } else {
+            albums.append(fresh)
+        }
+        rebuildBooks()
+    }
+
+    private func rebuildBooks() {
+        books = albums.map { Book(plex: $0, overlay: overlays.overlay(for: key($0.ratingKey))) }
+            .sorted { $0.sortTitle.localizedStandardCompare($1.sortTitle) == .orderedAscending }
+    }
+
+    func key(_ ratingKey: String) -> String {
+        "\(server?.machineIdentifier ?? "local"):\(ratingKey)"
+    }
+
+    func imageURL(_ path: String?, size: Int = 400) -> URL? {
+        server?.imageURL(path, size: size)
+    }
+
+    // MARK: - Queries
+
+    func book(_ id: String) -> Book? { books.first { $0.id == id } }
+    func author(_ id: String) -> Author? { authors.first { $0.id == id } }
+    func books(byAuthor id: String) -> [Book] {
+        books.filter { $0.authorID == id }.sorted(by: Self.seriesOrder)
+    }
+
+    var series: [SeriesGroup] {
+        Dictionary(grouping: books.filter { $0.series != nil }, by: { $0.series ?? "" })
+            .map { SeriesGroup(name: $0.key, books: $0.value.sorted(by: Self.seriesOrder)) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func series(named name: String) -> SeriesGroup? {
+        series.first { $0.name == name }
+    }
+
+    static func seriesOrder(_ a: Book, _ b: Book) -> Bool {
+        let ia = a.seriesIndex.flatMap(Double.init) ?? .infinity
+        let ib = b.seriesIndex.flatMap(Double.init) ?? .infinity
+        if ia != ib { return ia < ib }
+        if a.year != b.year { return (a.year ?? .max) < (b.year ?? .max) }
+        return a.sortTitle.localizedStandardCompare(b.sortTitle) == .orderedAscending
+    }
+
+    func progressFraction(_ book: Book) -> Double {
+        if book.isFinished { return 1 }
+        if let record = progress.record(for: key(book.id)) {
+            return record.finished ? 1 : record.fraction
+        }
+        if book.trackCount > 1 { return Double(book.viewedTrackCount) / Double(book.trackCount) }
+        return 0
+    }
+
+    func isFinished(_ book: Book) -> Bool { progressFraction(book) >= 0.995 }
+
+    func lastPlayed(_ book: Book) -> Date? {
+        let local = progress.record(for: key(book.id))?.updatedAt
+        switch (local, book.lastViewedAt) {
+        case let (a?, b?): return max(a, b)
+        case let (a?, nil): return a
+        case let (nil, b?): return b
+        default: return nil
+        }
+    }
+
+    func remainingTime(_ book: Book) -> TimeInterval? {
+        guard let record = progress.record(for: key(book.id)), record.duration > 0 else { return nil }
+        return max(0, record.duration - record.position)
+    }
+
+    var continueListening: [Book] {
+        books.filter { book in
+            let fraction = progressFraction(book)
+            return fraction < 0.995 && (fraction > 0 || book.lastViewedAt != nil)
+        }
+        .sorted { (lastPlayed($0) ?? .distantPast) > (lastPlayed($1) ?? .distantPast) }
+    }
+
+    var downloadedBooks: [Book] {
+        books.filter { downloads.state(for: key($0.id)) == .downloaded }
+    }
+
+    var collections: [String] {
+        Array(Set(books.flatMap(\.collections))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var genres: [String] {
+        Array(Set(books.flatMap(\.genres))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var narrators: [String] {
+        Array(Set(books.flatMap(\.narrators))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var recentlyAdded: [Book] {
+        Array(books.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }.prefix(20))
+    }
+
+    // MARK: - Playback support
+
+    func tracks(for book: Book) async throws -> [PlexMetadata] {
+        guard let server else { throw PlexError.notSignedIn }
+        return try await server.children(book.id)
+            .filter { $0.part != nil }
+            .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
+    }
+
+    /// Where to resume: the newer of Plex's per-track progress and Epilogue's own record.
+    func resumePosition(for book: Book, tracks: [PlexMetadata]) -> TimeInterval {
+        var offsets: [TimeInterval] = []
+        var total: TimeInterval = 0
+        for track in tracks {
+            offsets.append(total)
+            total += track.seconds
+        }
+
+        var plexPosition: TimeInterval = 0
+        var plexDate = Date.distantPast
+        if let latest = tracks.indices.max(by: { (tracks[$0].lastViewedAt ?? 0) < (tracks[$1].lastViewedAt ?? 0) }),
+           let viewedAt = tracks[latest].lastViewedAt, viewedAt > 0 {
+            plexDate = Date(timeIntervalSince1970: TimeInterval(viewedAt))
+            if let offset = tracks[latest].viewOffset, offset > 0 {
+                plexPosition = offsets[latest] + TimeInterval(offset) / 1000
+            } else if (tracks[latest].viewCount ?? 0) > 0, latest + 1 < offsets.count {
+                plexPosition = offsets[latest + 1]
+            }
+        }
+
+        var position = plexPosition
+        if let record = progress.record(for: key(book.id)), record.updatedAt > plexDate {
+            position = record.finished ? 0 : record.position
+        }
+        return position >= total - 5 ? 0 : position
+    }
+
+    func setFinished(_ book: Book, finished: Bool) async {
+        guard let server else { return }
+        do {
+            if finished {
+                try await server.scrobble(book.id)
+                let duration = progress.record(for: key(book.id))?.duration ?? book.duration ?? 0
+                progress.update(key(book.id), position: duration, duration: duration, finished: true)
+            } else {
+                try await server.unscrobble(book.id)
+                progress.remove(key(book.id))
+            }
+            await reloadBook(book.id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Editing
+
+    func saveBook(
+        _ book: Book,
+        draft: BookDraft,
+        coverData: Data?,
+        trackTitles: [String: String],
+        tracks: [PlexMetadata]
+    ) async throws {
+        guard let server else { throw PlexError.notSignedIn }
+        let section = book.sectionID ?? libraryID ?? ""
+
+        var edit = PlexEdit()
+        if draft.title != book.title { edit.set("title", draft.title) }
+        if draft.sortTitle != book.sortTitle { edit.set("titleSort", draft.sortTitle) }
+        if draft.summary != book.summary { edit.set("summary", draft.summary) }
+        if draft.publisher != (book.publisher ?? "") { edit.set("studio", draft.publisher) }
+        let newDate = draft.hasReleaseDate ? TimeFormat.plexDay.string(from: draft.releaseDate) : ""
+        if newDate != (book.releaseDate ?? "") {
+            edit.set("originallyAvailableAt", newDate)
+            edit.set("year", newDate.isEmpty ? "" : String(newDate.prefix(4)))
+        }
+        if draft.genres != book.genres { edit.setTags("genre", new: draft.genres, old: book.genres) }
+        if draft.collections != book.collections {
+            edit.setTags("collection", new: draft.collections, old: book.collections)
+        }
+        try await server.edit(section: section, type: .album, id: book.id, edit)
+
+        for track in tracks {
+            guard let newTitle = trackTitles[track.ratingKey], newTitle != track.title else { continue }
+            var trackEdit = PlexEdit()
+            trackEdit.set("title", newTitle)
+            try await server.edit(section: section, type: .track, id: track.ratingKey, trackEdit)
+        }
+
+        if let coverData { try await server.uploadPoster(id: book.id, imageData: coverData) }
+
+        overlays.set(draft.overlay, for: key(book.id))
+        rebuildBooks()
+        await reloadBook(book.id)
+    }
+
+    func saveAuthor(_ author: Author, name: String, sortName: String, summary: String, photoData: Data?) async throws {
+        guard let server else { throw PlexError.notSignedIn }
+        var edit = PlexEdit()
+        if name != author.name { edit.set("title", name) }
+        if sortName != author.sortName { edit.set("titleSort", sortName) }
+        if summary != author.summary { edit.set("summary", summary) }
+        try await server.edit(section: libraryID ?? "", type: .artist, id: author.id, edit)
+        if let photoData { try await server.uploadPoster(id: author.id, imageData: photoData) }
+        await refresh()
+    }
+}
+
+/// Editable copy of every book field, Plex-backed and Epilogue-only.
+struct BookDraft {
+    // Written to Plex
+    var title: String
+    var sortTitle: String
+    var summary: String
+    var publisher: String
+    var hasReleaseDate: Bool
+    var releaseDate: Date
+    var genres: [String]
+    var collections: [String]
+    // Stored by Epilogue
+    var subtitle: String
+    var authorOverride: String
+    var narrators: [String]
+    var series: String
+    var seriesIndex: String
+    var tags: [String]
+    var language: String
+    var notes: String
+
+    init(_ book: Book) {
+        title = book.title
+        sortTitle = book.sortTitle
+        summary = book.summary
+        publisher = book.publisher ?? ""
+        let parsed = book.releaseDate.flatMap { TimeFormat.plexDay.date(from: $0) }
+        hasReleaseDate = parsed != nil
+        releaseDate = parsed ?? Date()
+        genres = book.genres
+        collections = book.collections
+        subtitle = book.overlay.subtitle ?? ""
+        authorOverride = book.overlay.authorOverride ?? ""
+        narrators = book.overlay.narrators
+        series = book.overlay.series ?? ""
+        seriesIndex = book.overlay.seriesIndex ?? ""
+        tags = book.overlay.tags
+        language = book.overlay.language ?? ""
+        notes = book.overlay.notes ?? ""
+    }
+
+    var overlay: BookOverlay {
+        var o = BookOverlay()
+        o.subtitle = subtitle.nonEmpty
+        o.authorOverride = authorOverride.nonEmpty
+        o.narrators = narrators
+        o.series = series.nonEmpty
+        o.seriesIndex = seriesIndex.nonEmpty
+        o.tags = tags
+        o.language = language.nonEmpty
+        o.notes = notes.nonEmpty
+        return o
+    }
+}

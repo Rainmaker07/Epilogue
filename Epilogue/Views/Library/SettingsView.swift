@@ -1,0 +1,81 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(PlayerEngine.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("player.skipBack") private var skipBack: Double = 15
+    @AppStorage("player.skipForward") private var skipForward: Double = 30
+    @AppStorage("player.smartRewind") private var smartRewind = true
+    @AppStorage("downloads.cellular") private var downloadOnCellular = false
+    @State private var confirmSignOut = false
+    @State private var confirmClearDownloads = false
+
+    private let intervals: [Double] = [5, 10, 15, 30, 45, 60, 75, 90]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Plex") {
+                    LabeledContent("Account", value: model.user?.displayName ?? "—")
+                    LabeledContent("Server", value: model.server?.name ?? "—")
+                    LabeledContent("Library", value: model.libraryTitle ?? "—")
+                    Button("Switch Library") {
+                        dismiss()
+                        Task { await model.switchLibrary() }
+                    }
+                    Button("Switch Server") {
+                        dismiss()
+                        Task { await model.switchServer() }
+                    }
+                }
+
+                Section {
+                    Picker("Skip back", selection: $skipBack) {
+                        ForEach(intervals, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                    }
+                    Picker("Skip forward", selection: $skipForward) {
+                        ForEach(intervals, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                    }
+                    Toggle("Smart rewind", isOn: $smartRewind)
+                } header: {
+                    Text("Playback")
+                } footer: {
+                    Text("Smart rewind goes back a few seconds when you resume after a pause, longer the longer you've been away.")
+                }
+
+                Section {
+                    Toggle("Download over cellular", isOn: $downloadOnCellular)
+                    LabeledContent("Storage used", value: ByteCountFormatter.string(fromByteCount: model.downloads.totalBytes, countStyle: .file))
+                    Button("Remove All Downloads", role: .destructive) { confirmClearDownloads = true }
+                        .disabled(model.downloads.entries.isEmpty)
+                } header: {
+                    Text("Downloads")
+                }
+
+                Section {
+                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                } footer: {
+                    Text("Epilogue \(PlexIdentity.version)")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .onChange(of: skipBack) { player.refreshRemoteSkipIntervals() }
+            .onChange(of: skipForward) { player.refreshRemoteSkipIntervals() }
+            .confirmationDialog("Sign out of Plex?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign Out", role: .destructive) {
+                    player.stop()
+                    dismiss()
+                    model.signOut()
+                }
+            }
+            .confirmationDialog("Remove all downloaded books?", isPresented: $confirmClearDownloads, titleVisibility: .visible) {
+                Button("Remove All", role: .destructive) { model.downloads.removeAll() }
+            }
+        }
+    }
+}

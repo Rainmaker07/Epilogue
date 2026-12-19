@@ -1,0 +1,307 @@
+import AVKit
+import SwiftUI
+import UIKit
+
+// MARK: - Images
+
+actor ImagePipeline {
+    static let shared = ImagePipeline()
+    private let cache = NSCache<NSURL, UIImage>()
+    private var inflight: [URL: Task<UIImage?, Never>] = [:]
+
+    func image(for url: URL) async -> UIImage? {
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let running = inflight[url] { return await running.value }
+        let task = Task<UIImage?, Never> {
+            guard let data = try? await PlexHTTP.send(URLRequest(url: url)),
+                  let image = UIImage(data: data) else { return nil }
+            return await image.byPreparingForDisplay() ?? image
+        }
+        inflight[url] = task
+        let image = await task.value
+        inflight[url] = nil
+        if let image { cache.setObject(image, forKey: url as NSURL) }
+        return image
+    }
+}
+
+struct CoverView: View {
+    let url: URL?
+    var title: String = ""
+    var cornerRadius: CGFloat = 10
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .transition(.opacity)
+                } else {
+                    placeholder
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+            }
+            .task(id: url) {
+                guard let url else { image = nil; return }
+                let loaded = await ImagePipeline.shared.image(for: url)
+                withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+            }
+    }
+
+    private var placeholder: some View {
+        LinearGradient(
+            colors: [Color(red: 0.23, green: 0.20, blue: 0.28), Color(red: 0.12, green: 0.11, blue: 0.15)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
+        .overlay {
+            VStack(spacing: 6) {
+                Image(systemName: "book.closed.fill")
+                    .font(.title2)
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.system(.caption, design: .serif).weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 8)
+                }
+            }
+            .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+}
+
+struct AuthorAvatar: View {
+    let url: URL?
+    let name: String
+    var size: CGFloat = 48
+    @State private var image: UIImage?
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [.accentColor.opacity(0.7), .accentColor.opacity(0.35)], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Text(initials)
+                        .font(.system(size: size * 0.38, weight: .semibold, design: .serif))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .task(id: url) {
+                guard let url else { return }
+                image = await ImagePipeline.shared.image(for: url)
+            }
+    }
+
+    private var initials: String {
+        name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+    }
+}
+
+// MARK: - Branding
+
+struct BrandBackground: View {
+    var body: some View {
+        MeshGradient(
+            width: 3, height: 3,
+            points: [
+                [0, 0], [0.5, 0], [1, 0],
+                [0, 0.5], [0.65, 0.45], [1, 0.5],
+                [0, 1], [0.5, 1], [1, 1],
+            ],
+            colors: [
+                Color(red: 0.10, green: 0.08, blue: 0.14), Color(red: 0.16, green: 0.11, blue: 0.20), Color(red: 0.08, green: 0.07, blue: 0.11),
+                Color(red: 0.30, green: 0.17, blue: 0.10), Color(red: 0.52, green: 0.30, blue: 0.14), Color(red: 0.18, green: 0.11, blue: 0.16),
+                Color(red: 0.06, green: 0.05, blue: 0.08), Color(red: 0.14, green: 0.09, blue: 0.10), Color(red: 0.05, green: 0.05, blue: 0.07),
+            ]
+        )
+        .ignoresSafeArea()
+    }
+}
+
+struct AppMark: View {
+    var size: CGFloat = 96
+
+    var body: some View {
+        Image(systemName: "book.pages.fill")
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .glassEffect(.regular.tint(Color.accentColor.opacity(0.55)), in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+    }
+}
+
+/// Blurred cover art used behind the player and book pages.
+struct ArtworkBackdrop: View {
+    let url: URL?
+    var dim: Double = 0.45
+
+    var body: some View {
+        ZStack {
+            Color.black
+            CoverView(url: url, cornerRadius: 0)
+                .scaleEffect(1.6)
+                .blur(radius: 70)
+                .opacity(0.9)
+            Color.black.opacity(dim)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Layout helpers
+
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                y += rowHeight + spacing
+                x = 0
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                y += rowHeight + spacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+struct ChipList: View {
+    let items: [String]
+    var route: ((String) -> Route)?
+
+    var body: some View {
+        FlowLayout(spacing: 8) {
+            ForEach(items, id: \.self) { item in
+                if let route {
+                    NavigationLink(value: route(item)) { chip(item) }
+                        .buttonStyle(.plain)
+                } else {
+                    chip(item)
+                }
+            }
+        }
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .glassEffect(.regular.interactive(), in: Capsule())
+    }
+}
+
+/// Editable list of tags shown as chips.
+struct TokenEditor: View {
+    let placeholder: String
+    @Binding var tokens: [String]
+    @State private var input = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !tokens.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(tokens, id: \.self) { token in
+                        HStack(spacing: 4) {
+                            Text(token)
+                            Button {
+                                tokens.removeAll { $0 == token }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    }
+                }
+            }
+            TextField(placeholder, text: $input)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(commit)
+                .onChange(of: focused) { _, isFocused in
+                    if !isFocused { commit() }
+                }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func commit() {
+        let parts = input.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for part in parts where !tokens.contains(part) { tokens.append(part) }
+        input = ""
+    }
+}
+
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .white
+        view.activeTintColor = UIColor.tintColor
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+}
+
+// MARK: - Navigation
+
+struct RouteDestination: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .book(let id): BookDetailView(bookID: id)
+        case .author(let id): AuthorDetailView(authorID: id)
+        case .series(let name): SeriesDetailView(name: name)
+        case .collection(let name): FilteredBooksView(title: name, filter: .collection(name))
+        case .genre(let name): FilteredBooksView(title: name, filter: .genre(name))
+        case .narrator(let name): FilteredBooksView(title: name, filter: .narrator(name))
+        }
+    }
+}
+
+extension View {
+    func withRoutes() -> some View {
+        navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+    }
+}

@@ -1,0 +1,201 @@
+import Foundation
+import Observation
+
+/// Offline copies of books. Files are stored untouched (original M4B/MP3) in Application Support.
+@MainActor @Observable
+final class DownloadManager {
+    enum State: Equatable {
+        case notDownloaded
+        case downloading(Double)
+        case downloaded
+        case failed(String)
+    }
+
+    struct Entry: Codable, Hashable {
+        var title: String
+        var files: [String: String]   // track ratingKey -> file name
+        var bytes: Int64
+        var completed: Bool
+    }
+
+    private(set) var entries: [String: Entry]
+    private(set) var active: [String: Double] = [:]
+    private(set) var failures: [String: String] = [:]
+
+    @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
+    @ObservationIgnored private var cancelled: Set<String> = []
+
+    init() {
+        entries = AppFiles.load([String: Entry].self, from: "downloads.json") ?? [:]
+    }
+
+    nonisolated static var folder: URL {
+        let url = AppFiles.directory.appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = url
+        try? mutable.setResourceValues(values)
+        return url
+    }
+
+    var allowsCellular: Bool {
+        UserDefaults.standard.object(forKey: "downloads.cellular") as? Bool ?? false
+    }
+
+    var totalBytes: Int64 { entries.values.reduce(0) { $0 + $1.bytes } }
+
+    func state(for key: String) -> State {
+        if let progress = active[key] { return .downloading(progress) }
+        if let failure = failures[key] { return .failed(failure) }
+        if entries[key]?.completed == true { return .downloaded }
+        return .notDownloaded
+    }
+
+    func localURL(bookKey: String, trackID: String) -> URL? {
+        guard let entry = entries[bookKey], entry.completed, let name = entry.files[trackID] else { return nil }
+        let url = Self.folder.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func download(_ book: Book, model: AppModel) async {
+        let key = model.key(book.id)
+        guard active[key] == nil, let server = model.server else { return }
+        failures[key] = nil
+        cancelled.remove(key)
+        active[key] = 0
+        do {
+            let tracks = try await model.tracks(for: book)
+            let totalSeconds = max(1, tracks.reduce(0) { $0 + $1.seconds })
+            var entry = Entry(title: book.title, files: [:], bytes: 0, completed: false)
+            var doneSeconds: TimeInterval = 0
+            for track in tracks {
+                guard let part = track.part, !cancelled.contains(key) else { continue }
+                let ext = URL(fileURLWithPath: part.file ?? "").pathExtension.nonEmpty ?? part.container ?? "m4b"
+                let name = "\(key.replacingOccurrences(of: ":", with: "_"))_\(track.ratingKey).\(ext)"
+                let destination = Self.folder.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    let weight = track.seconds / totalSeconds
+                    let base = doneSeconds / totalSeconds
+                    try await fetch(server.streamURL(partKey: part.key), to: destination, key: key) { fraction in
+                        self.active[key] = base + fraction * weight
+                    }
+                }
+                let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
+                entry.files[track.ratingKey] = name
+                entry.bytes += size
+                doneSeconds += track.seconds
+                active[key] = doneSeconds / totalSeconds
+            }
+            if cancelled.contains(key) {
+                removeFiles(entry)
+            } else {
+                entry.completed = true
+                entries[key] = entry
+                persist()
+            }
+        } catch {
+            if !cancelled.contains(key) { failures[key] = error.localizedDescription }
+        }
+        active[key] = nil
+        tasks[key] = nil
+    }
+
+    func cancel(_ key: String) {
+        cancelled.insert(key)
+        tasks[key]?.cancel()
+    }
+
+    func remove(_ key: String) {
+        if let entry = entries[key] { removeFiles(entry) }
+        entries[key] = nil
+        failures[key] = nil
+        persist()
+    }
+
+    func removeAll() {
+        for key in entries.keys { remove(key) }
+    }
+
+    private func removeFiles(_ entry: Entry) {
+        for name in entry.files.values {
+            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name))
+        }
+    }
+
+    private func persist() {
+        AppFiles.save(entries, to: "downloads.json")
+    }
+
+    private func fetch(_ url: URL, to destination: URL, key: String, progress: @escaping (Double) -> Void) async throws {
+        var request = PlexHTTP.request(url, timeout: 120)
+        request.allowsCellularAccess = allowsCellular
+        // Use a completion-handler task so the temporary file can be moved before it is deleted.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let download = URLSession.shared.downloadTask(with: request) { temp, response, error in
+                if let error { continuation.resume(throwing: error); return }
+                guard let temp, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    continuation.resume(throwing: PlexError.invalidResponse)
+                    return
+                }
+                do {
+                    try? FileManager.default.removeItem(at: destination)
+                    try FileManager.default.moveItem(at: temp, to: destination)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+            tasks[key] = download
+            let observedProgress = download.progress
+            Task { @MainActor in
+                while !observedProgress.isFinished && !observedProgress.isCancelled {
+                    progress(observedProgress.fractionCompleted)
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            }
+            download.resume()
+        }
+    }
+}
+
+struct Bookmark: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var position: TimeInterval
+    var chapterTitle: String?
+    var note: String
+    var createdAt = Date()
+}
+
+@MainActor @Observable
+final class BookmarkStore {
+    private(set) var bookmarks: [String: [Bookmark]]
+
+    init() {
+        bookmarks = AppFiles.load([String: [Bookmark]].self, from: "bookmarks.json") ?? [:]
+    }
+
+    func list(for key: String) -> [Bookmark] {
+        (bookmarks[key] ?? []).sorted { $0.position < $1.position }
+    }
+
+    func add(_ bookmark: Bookmark, for key: String) {
+        bookmarks[key, default: []].append(bookmark)
+        save()
+    }
+
+    func update(_ bookmark: Bookmark, for key: String) {
+        guard let index = bookmarks[key]?.firstIndex(where: { $0.id == bookmark.id }) else { return }
+        bookmarks[key]?[index] = bookmark
+        save()
+    }
+
+    func delete(_ id: UUID, for key: String) {
+        bookmarks[key]?.removeAll { $0.id == id }
+        save()
+    }
+
+    private func save() {
+        AppFiles.save(bookmarks, to: "bookmarks.json")
+    }
+}
