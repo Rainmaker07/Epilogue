@@ -53,7 +53,7 @@ Nothing builds automatically. A build runs only when:
 * you press **Run workflow** in the Actions tab (once the workflow is on the default branch).
 
 The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen).
-On a Mac, run `brew install xcodegen && xcodegen generate`, then open `Epilogue.xcodeproj`.
+Every build also regenerates `Epilogue.xcodeproj` and commits it back to the branch, so after a `git pull` you can open it in Xcode directly (no XcodeGen needed). Choose your team and a unique bundle ID under Signing & Capabilities, then run on your iPhone.
 
 ### TestFlight setup (one time)
 

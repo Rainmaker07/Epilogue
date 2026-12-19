@@ -1,6 +1,7 @@
-*.xcodeproj/
 build/
 DerivedData/
 xcuserdata/
 .DS_Store
 *.p8
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/

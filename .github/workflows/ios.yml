@@ -13,6 +13,9 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: write
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -38,6 +41,26 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Commit generated Xcode project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f Epilogue.xcodeproj Epilogue/Info.plist
+          if git diff --cached --quiet; then
+            echo "Xcode project already up to date."
+          else
+            git commit -m "Update generated Epilogue.xcodeproj"
+            git push origin "HEAD:${{ github.ref_name }}" || echo "::warning::Could not push the project (branch moved on); download it from the build artifacts."
+          fi
+
+      - name: Upload Xcode project artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Epilogue.xcodeproj
+          path: |
+            Epilogue.xcodeproj
+            Epilogue/Info.plist
 
       - name: Build (iOS Simulator, unsigned)
         run: |
