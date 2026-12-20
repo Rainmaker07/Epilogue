@@ -26,6 +26,7 @@
 		707745232FC90072CA7B4B76 /* Music.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC66D2075C23BB579C040A34 /* Music.swift */; };
 		72AE1B64BD15E7788C07AF6B /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78E5D28ABD59BA07AEA98C8 /* PlayerView.swift */; };
 		7B014C175E697FB9F8313661 /* MusicSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E16B18C5A7BDD0A30752673 /* MusicSettingsView.swift */; };
+		7BE68E14AFCDE5A8AC11317B /* MetadataIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73EE7D9A3842847593FEA408 /* MetadataIndexer.swift */; };
 		7E11A6A6309EAAB669E75980 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F864CF5D9341DD6A729C97E9 /* SignInView.swift */; };
 		853F9D2D46C83120DB956A27 /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39A15AF646A1ABAE92F99A32 /* DownloadManager.swift */; };
 		8603DF83447F6F9BAB1C0A16 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B921176A1F7342CFB84BB27F /* NetworkMonitor.swift */; };
@@ -36,6 +37,7 @@
 		980E310941596396DD1E0D3F /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73EB91F296FB96AA3C018AF6 /* Formatting.swift */; };
 		99707D788CF92A426B6FCBBA /* MusicEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D171E9AB3D0B155BEEB2C09 /* MusicEngine.swift */; };
 		AA04097401EB74CE50CB3490 /* ShakeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8220BAEE70C44444560DF0 /* ShakeDetector.swift */; };
+		B045428A458ABB4E12CDE1BA /* MetadataSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBA6455A9A3076A8252F0E07 /* MetadataSettingsView.swift */; };
 		B3A2D1809819F6E7B3649EF2 /* PlexHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC1E7AA9FBA3126BBCA0D39E /* PlexHTTP.swift */; };
 		B89645EC37315D0F0B454CEF /* MusicComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 887C919831AB2EB75821E2EE /* MusicComponents.swift */; };
 		BA544C77B513225F1D5A8624 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 01CF958631C562E4F6E29E61 /* Assets.xcassets */; };
@@ -112,6 +114,7 @@
 		65B029A757976B5584683E63 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		68DE39D8E9BC9AFB8834D8A1 /* MetadataEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataEditorView.swift; sourceTree = "<group>"; };
 		73EB91F296FB96AA3C018AF6 /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
+		73EE7D9A3842847593FEA408 /* MetadataIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataIndexer.swift; sourceTree = "<group>"; };
 		887C919831AB2EB75821E2EE /* MusicComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicComponents.swift; sourceTree = "<group>"; };
 		898DA5E6D746A6602BCCE921 /* SleepTimerLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimerLiveActivity.swift; sourceTree = "<group>"; };
 		8ABD6ABD25855562DB11CECA /* ServerPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerPickerView.swift; sourceTree = "<group>"; };
@@ -142,6 +145,7 @@
 		ED8220BAEE70C44444560DF0 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
 		F864CF5D9341DD6A729C97E9 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
 		F8A651C5EBB2F1DDF8060AE4 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		FBA6455A9A3076A8252F0E07 /* MetadataSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataSettingsView.swift; sourceTree = "<group>"; };
 		FC66D2075C23BB579C040A34 /* Music.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Music.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -223,6 +227,7 @@
 				2F9790F58BBB49E59A54797D /* HomeView.swift */,
 				F8A651C5EBB2F1DDF8060AE4 /* LibraryView.swift */,
 				02C88159CD12DA469AC92707 /* MainTabView.swift */,
+				FBA6455A9A3076A8252F0E07 /* MetadataSettingsView.swift */,
 				3117E0313805D7F0F84B4A99 /* SettingsView.swift */,
 				164FB81EAA7525A4F6C38505 /* StatsView.swift */,
 			);
@@ -301,6 +306,7 @@
 				202ADC96FE737ED2BB5C68F8 /* Keychain.swift */,
 				AE8DB9B2886134BF4996F7E6 /* LastFM.swift */,
 				DEB8267F3DD79200CEECE9DE /* LibraryDiskCache.swift */,
+				73EE7D9A3842847593FEA408 /* MetadataIndexer.swift */,
 				FC66D2075C23BB579C040A34 /* Music.swift */,
 				2D6712EF453B27545A698606 /* MusicLibrary.swift */,
 				B921176A1F7342CFB84BB27F /* NetworkMonitor.swift */,
@@ -484,6 +490,8 @@
 				8BCEC2D630AB8D22A80886F7 /* LiveActivityManager.swift in Sources */,
 				D6B3C5B8FAA642A2D7F3CC5B /* MainTabView.swift in Sources */,
 				1A8136F733821C1966EC44CF /* MetadataEditorView.swift in Sources */,
+				7BE68E14AFCDE5A8AC11317B /* MetadataIndexer.swift in Sources */,
+				B045428A458ABB4E12CDE1BA /* MetadataSettingsView.swift in Sources */,
 				707745232FC90072CA7B4B76 /* Music.swift in Sources */,
 				B89645EC37315D0F0B454CEF /* MusicComponents.swift in Sources */,
 				C387076568A2C8AEDDD3F747 /* MusicDetailViews.swift in Sources */,
