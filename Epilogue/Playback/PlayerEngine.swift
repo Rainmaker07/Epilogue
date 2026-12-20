@@ -302,12 +302,17 @@ final class PlayerEngine {
         updateNowPlaying()
     }
 
-    /// Chapters of a single-file book: Plex's own list, else the marks inside the file.
+    private final class ChapterBox { let list: [Chapter]; init(_ list: [Chapter]) { self.list = list } }
+    nonisolated private static let chapterCache = NSCache<NSString, ChapterBox>()
+
+    /// Chapters of a single-file book. Titles come from the file itself first, then Plex's list, then AVFoundation.
     nonisolated static func chapters(trackID: String, server: PlexServer?, url: URL, mime: String?) async -> [Chapter] {
-        var found: [Chapter] = []
-        if let server, let meta = try? await server.cachedList(
+        if let hit = chapterCache.object(forKey: trackID as NSString) { return hit.list }
+        var found = await MP4Chapters.read(url: url)
+        if found.count < 2, let server, let meta = try? await server.cachedList(
             "/library/metadata/\(trackID)", [("includeChapters", "1")], suffix: "chapters-\(trackID)"
         ).first {
+            found = []
             for (index, chapter) in meta.chapters.enumerated() {
                 guard let start = chapter.startTimeOffset, let end = chapter.endTimeOffset, end > start else { continue }
                 found.append(Chapter(
@@ -318,8 +323,8 @@ final class PlayerEngine {
                 ))
             }
         }
-        if found.count < 2 { found = await MP4Chapters.read(url: url) }
         if found.count < 2 { found = await embeddedChapters(url: url, mimeType: mime) }
+        if found.count > 1 { chapterCache.setObject(ChapterBox(found), forKey: trackID as NSString) }
         return found
     }
 
