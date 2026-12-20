@@ -4,8 +4,11 @@ name: iOS build
 #   * a pushed commit whose message contains "[run]"  (compile check)
 #   * a pushed commit whose message contains "[testflight]" (compile + upload to TestFlight)
 #   * manually via "Run workflow" in the Actions tab (once this file is on the default branch)
+# Every green build is then fast-forwarded to the main branch ("promote" job).
+# TestFlight uploads BOTH the iOS and the tvOS app (same bundle ID, one App Store Connect app).
 on:
   push:
+    branches-ignore: [main]   # main only receives green builds (see the "promote" job)
   workflow_dispatch:
     inputs:
       testflight:
@@ -147,7 +150,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/keys"
           printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey.p8"
 
-      - name: Archive
+      - name: Archive iOS
         run: |
           set -o pipefail
           xcodebuild archive \
@@ -155,7 +158,7 @@ jobs:
             -scheme Epilogue \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Epilogue.xcarchive" \
+            -archivePath "$RUNNER_TEMP/Epilogue-iOS.xcarchive" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
@@ -163,10 +166,29 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM_ID" \
             EPILOGUE_BUNDLE_ID="$BUNDLE_ID" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
-          grep -q "ARCHIVE SUCCEEDED" archive.log
+            2>&1 | tee archive-ios.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive-ios.log
 
-      - name: Upload to TestFlight
+      - name: Archive tvOS
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Epilogue.xcodeproj \
+            -scheme EpilogueTV \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            -archivePath "$RUNNER_TEMP/Epilogue-tvOS.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            EPILOGUE_BUNDLE_ID="$BUNDLE_ID" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            2>&1 | tee archive-tvos.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive-tvos.log
+
+      - name: Upload to TestFlight (iOS, then tvOS)
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -179,19 +201,46 @@ jobs:
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Epilogue.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          for platform in iOS tvOS; do
+            echo "=== Uploading $platform ==="
+            xcodebuild -exportArchive \
+              -archivePath "$RUNNER_TEMP/Epilogue-$platform.xcarchive" \
+              -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+              -exportPath "$RUNNER_TEMP/export-$platform" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          done
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: archive-log
-          path: archive.log
+          path: |
+            archive-ios.log
+            archive-tvos.log
           if-no-files-found: ignore
+
+  # Every green build is copied (fast-forwarded) to main.
+  promote:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref_name != 'main'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - name: Fast-forward main to this build
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          if git merge-base --is-ancestor origin/main HEAD; then
+            git push origin HEAD:refs/heads/main
+            echo "main is now at $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::main has commits this branch lacks; not overwriting it."
+          fi

@@ -126,6 +126,7 @@ targets:
         CFBundleDisplayName: Epilogue
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Epilogue connects to your Plex server on your local network to stream your audiobooks and music.

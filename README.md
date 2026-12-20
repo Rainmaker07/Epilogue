@@ -61,12 +61,18 @@ In Xcode, pick your team on **both** targets (Epilogue and EpilogueWidgets) unde
 
 ### TestFlight setup (one time)
 
-1. In App Store Connect, create an app with your bundle ID (e.g. `com.yourname.epilogue`).
-2. In App Store Connect → Users and Access → Integrations, create an API key with the **Admin** role.
-3. In GitHub → Settings → Secrets and variables → Actions, add:
-   * Variables: `APPLE_TEAM_ID` (10 characters) and `BUNDLE_ID`
-   * Secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8` (the full contents of the `.p8` file)
+One App Store Connect app holds both the iPhone and the Apple TV build (they share the bundle ID).
 
+1. developer.apple.com → Certificates, IDs & Profiles → Identifiers: note your **Team ID** (Membership details, 10 characters).
+2. App Store Connect → Apps → **+ New App**: platforms **iOS** and **tvOS**, any name, the bundle ID you chose (for example `com.yourname.epilogue`; register it under Identifiers first if it isn't in the list), SKU anything.
+3. App Store Connect → Users and Access → Integrations → App Store Connect API → generate a key with the **Admin** role. Note the **Key ID** and **Issuer ID**, and download the `.p8` file (only possible once).
+4. GitHub → repo → Settings → Secrets and variables → Actions:
+   * Variables: `APPLE_TEAM_ID` (your Team ID) and `BUNDLE_ID` (the bundle ID from step 2)
+   * Secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (paste the full contents of the `.p8` file)
+5. Push a commit containing `[testflight]` (or Actions → Run workflow → tick TestFlight). Both apps upload; after a few minutes of processing they appear in App Store Connect → TestFlight.
+6. In TestFlight, add yourself as an internal tester (Users and Access first if needed) and install the **TestFlight** app on your iPhone and Apple TV.
+
+Every green build is also fast-forwarded to `main` automatically.
 
 ## Offline browsing, download quality and queue sync
 
