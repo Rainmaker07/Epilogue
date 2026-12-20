@@ -1,0 +1,18 @@
+{
+  "images": [
+    {
+      "filename": "TopShelfImage1x.png",
+      "idiom": "tv",
+      "scale": "1x"
+    },
+    {
+      "filename": "TopShelfImage2x.png",
+      "idiom": "tv",
+      "scale": "2x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}
