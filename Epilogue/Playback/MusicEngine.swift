@@ -38,6 +38,7 @@ final class MusicEngine {
     @ObservationIgnored private var generation = 0
     private final class WeakItem { weak var item: AVPlayerItem?; init(_ item: AVPlayerItem) { self.item = item } }
     @ObservationIgnored private var statusObservers: [(item: WeakItem, token: NSKeyValueObservation)] = []
+    @ObservationIgnored private var retriedTrackID: String?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var queueUpdated: Date?
     @ObservationIgnored private var restoring = false
@@ -262,7 +263,14 @@ final class MusicEngine {
         }
         listened = 0
         startedAt = Date()
-        prepareNext()
+        // Let this song get going before the next one starts loading, so the server isn't hit with two requests at once.
+        let loadGeneration = generation
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, self.generation == loadGeneration else { return }
+            self.prepareNext()
+        }
+        queueChanged()
         activate()
         if autoplay { player.play() }
         isPlaying = autoplay
@@ -418,6 +426,12 @@ final class MusicEngine {
 
     private func itemDidFail(_ item: AVPlayerItem, detail: String? = nil) {
         guard item === currentItem else { return }
+        // A connection hiccup at the start of a song is common: try the same song once more before giving up.
+        if let track = current, retriedTrackID != track.id {
+            retriedTrackID = track.id
+            load(at: index, autoplay: true, startAt: position)
+            return
+        }
         model.errorMessage = "“\(current?.title ?? "This song")” can't be played: \(detail ?? PlayerEngine.describe(item))"
         next()
     }
