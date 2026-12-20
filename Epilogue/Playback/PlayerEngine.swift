@@ -47,6 +47,10 @@ final class PlayerEngine {
     /// True while the audiobook player owns the lock screen controls (music is the other owner).
     private(set) var isActive = false
     @ObservationIgnored var onActivate: (() -> Void)?
+    /// Shows a playback problem to the user.
+    @ObservationIgnored var onError: ((String) -> Void)?
+    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var retriedWithoutMime = false
 
     private let player = AVPlayer()
     @ObservationIgnored private var server: PlexServer?
@@ -155,6 +159,7 @@ final class PlayerEngine {
         localFile: (String) -> URL?
     ) {
         if self.book != nil { syncProgress(state: "stopped") }
+        retriedWithoutMime = false
         generation += 1
         self.book = book
         self.server = server
@@ -198,14 +203,47 @@ final class PlayerEngine {
         }
     }
 
-    private func loadItem(at index: Int, localTime: TimeInterval, autoplay: Bool) {
+    /// Plain-language reason a stream failed (never includes the access token).
+    nonisolated static func describe(_ item: AVPlayerItem) -> String {
+        var parts: [String] = []
+        if let error = item.error as NSError? {
+            parts.append(error.localizedDescription)
+            parts.append("\(error.domain) \(error.code)")
+        }
+        if let event = item.errorLog()?.events.last {
+            if event.errorStatusCode != 0 { parts.append("server answered HTTP \(event.errorStatusCode)") }
+            if let comment = event.errorComment, !comment.isEmpty { parts.append(comment) }
+        }
+        let host = (item.asset as? AVURLAsset)?.url.host ?? "unknown host"
+        parts.append("from \(host)")
+        return parts.joined(separator: " · ")
+    }
+
+    private func itemFailed(_ item: AVPlayerItem, index: Int, localTime: TimeInterval, autoplay: Bool) {
+        guard player.currentItem === item else { return }
+        // A wrong file-type hint can make a good file fail: try once more and let AVPlayer work it out.
+        if !retriedWithoutMime, tracks.indices.contains(index), tracks[index].mimeType != nil {
+            retriedWithoutMime = true
+            loadItem(at: index, localTime: localTime, autoplay: autoplay, useMime: false)
+            return
+        }
+        isPlaying = false
+        isBuffering = false
+        onError?("Couldn't play this book: \(Self.describe(item))")
+    }
+
+    private func loadItem(at index: Int, localTime: TimeInterval, autoplay: Bool, useMime: Bool = true) {
         guard tracks.indices.contains(index) else { return }
         player.pause()
         let track = tracks[index]
         var options: [String: Any] = [:]
-        if let mime = track.mimeType { options[AVURLAssetOverrideMIMETypeKey] = mime }
+        if useMime, let mime = track.mimeType { options[AVURLAssetOverrideMIMETypeKey] = mime }
         let item = AVPlayerItem(asset: AVURLAsset(url: track.url, options: options))
         item.audioTimePitchAlgorithm = .spectral
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in self?.itemFailed(item, index: index, localTime: localTime, autoplay: autoplay) }
+        }
 
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(

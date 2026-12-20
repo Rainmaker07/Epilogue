@@ -36,6 +36,8 @@ final class MusicEngine {
     @ObservationIgnored private var listened: TimeInterval = 0
     @ObservationIgnored private var startedAt = Date()
     @ObservationIgnored private var generation = 0
+    private final class WeakItem { weak var item: AVPlayerItem?; init(_ item: AVPlayerItem) { self.item = item } }
+    @ObservationIgnored private var statusObservers: [(item: WeakItem, token: NSKeyValueObservation)] = []
     @ObservationIgnored private var queueUpdated: Date?
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -280,6 +282,12 @@ final class MusicEngine {
             options[AVURLAssetOverrideMIMETypeKey] = mime
         }
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
+        statusObservers.removeAll { $0.item.item == nil }
+        statusObservers.append((WeakItem(item), item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let detail = PlayerEngine.describe(item)
+            Task { @MainActor in self?.itemDidFail(item, detail: detail) }
+        }))
         if EQSettings.shared.enabled {
             Task { await EQTap.attach(to: item) }
         }
@@ -397,9 +405,9 @@ final class MusicEngine {
         }
     }
 
-    private func itemDidFail(_ item: AVPlayerItem) {
+    private func itemDidFail(_ item: AVPlayerItem, detail: String? = nil) {
         guard item === currentItem else { return }
-        model.errorMessage = "“\(current?.title ?? "This song")” can't be played (unsupported format or connection problem)."
+        model.errorMessage = "“\(current?.title ?? "This song")” can't be played: \(detail ?? PlayerEngine.describe(item))"
         next()
     }
 

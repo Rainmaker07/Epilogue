@@ -33,6 +33,7 @@ final class AppContext {
         music = MusicEngine(model: model)
         player.onActivate = { [weak music] in music?.deactivate() }
         music.onActivate = { [weak player] in player?.deactivate() }
+        player.onError = { [weak model] message in model?.errorMessage = message }
         // Keep the music queue in step across devices through iCloud.
         model.cloud.attachQueue(
             export: { [weak music] in MainActor.assumeIsolated { music?.exportQueue() } },
