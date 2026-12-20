@@ -22,7 +22,11 @@ final class TVModel {
     private(set) var server: PlexServer?
     private(set) var bookSectionID: String?
     private(set) var musicSectionID: String?
-    private(set) var books: [PlexMetadata] = []
+    private(set) var books: [PlexMetadata] = [] {
+        didSet { seriesCache = nil; authorsCache = nil }
+    }
+    @ObservationIgnored private var seriesCache: [TVGroup]?
+    @ObservationIgnored private var authorsCache: [TVGroup]?
     private(set) var musicAlbums: [PlexMetadata] = []
     private(set) var isLoading = false
     private(set) var musicArtists: [PlexMetadata] = []
@@ -236,17 +240,25 @@ final class TVModel {
     // MARK: Groups (series, authors, playlists)
 
     var series: [TVGroup] {
+        _ = books
+        if let seriesCache { return seriesCache }
         var map: [String: [PlexMetadata]] = [:]
         for book in books { if let name = book.collections.first?.tag, !name.isEmpty { map[name, default: []].append(book) } }
-        return map.map { TVGroup(name: $0.key, books: $0.value.sorted { ($0.year ?? .max, $0.title) < ($1.year ?? .max, $1.title) }) }
+        let built = map.map { TVGroup(name: $0.key, books: $0.value.sorted { ($0.year ?? .max, $0.title) < ($1.year ?? .max, $1.title) }) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        seriesCache = built
+        return built
     }
 
     var authors: [TVGroup] {
+        _ = books
+        if let authorsCache { return authorsCache }
         var map: [String: [PlexMetadata]] = [:]
         for book in books { map[book.parentTitle ?? "Unknown Author", default: []].append(book) }
-        return map.map { TVGroup(name: $0.key, books: $0.value) }
+        let built = map.map { TVGroup(name: $0.key, books: $0.value) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        authorsCache = built
+        return built
     }
 
     /// Audio playlists: those made of audiobooks become book playlists, the rest are music playlists.

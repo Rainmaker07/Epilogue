@@ -215,11 +215,11 @@ struct TVBooksTab: View {
         return reversed ? list.reversed() : list
     }
 
-    private var grouped: [(letter: String, books: [PlexMetadata])]? {
+    private func grouped(_ list: [PlexMetadata]) -> [(letter: String, books: [PlexMetadata])]? {
         guard sort == .title || sort == .author else { return nil }
         var map: [String: [PlexMetadata]] = [:]
         var order: [String] = []
-        for book in filtered {
+        for book in list {
             let source = sort == .author ? book.authorName : (book.titleSort ?? book.title)
             let first = source.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "#"
             let letter = first.rangeOfCharacter(from: .letters) != nil ? first : "#"
@@ -264,6 +264,8 @@ struct TVBooksTab: View {
     }
 
     @ViewBuilder private func library(_ proxy: ScrollViewProxy) -> some View {
+        let list = filtered              // sorted once per render, not once per use
+        let letterGroups = grouped(list)
         HStack(spacing: 20) {
             Picker("Filter", selection: $filter) {
                 ForEach(TVBookFilter.allCases) { Text($0.rawValue).tag($0) }
@@ -278,7 +280,7 @@ struct TVBooksTab: View {
                     }
                 }
             } label: { Label("Sort: \(sort.rawValue)", systemImage: "arrow.up.arrow.down") }
-            if let groups = grouped, groups.count > 1 {
+            if let groups = letterGroups, groups.count > 1 {
                 Menu {
                     ForEach(groups, id: \.letter) { group in
                         Button(group.letter) { withAnimation { proxy.scrollTo(group.letter, anchor: .top) } }
@@ -288,16 +290,16 @@ struct TVBooksTab: View {
         }
         .padding(.horizontal, 60)
 
-        if filtered.isEmpty && !model.books.isEmpty {
+        if list.isEmpty && !model.books.isEmpty {
             Text("No books match this filter.").foregroundStyle(.secondary).padding(.horizontal, 60)
         }
-        if let groups = grouped {
+        if let groups = letterGroups {
             ForEach(groups, id: \.letter) { group in
                 Text(group.letter).font(.title.weight(.bold)).padding(.horizontal, 60).id(group.letter)
                 grid(group.books)
             }
         } else {
-            grid(filtered)
+            grid(list)
         }
     }
 

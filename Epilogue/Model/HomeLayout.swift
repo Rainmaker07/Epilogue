@@ -109,7 +109,7 @@ extension AppModel {
         case .stats: return []
         case .continueListening: return continueListening
         case .readingList: return readingListBooks
-        case .recentlyAdded: return books.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        case .recentlyAdded: return recentlyAddedBooks
         case .continueSeries: return continueSeries
         case .downloaded: return downloadedBooks
         case .finished: return finishedBooks

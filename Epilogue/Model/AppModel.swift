@@ -18,8 +18,16 @@ final class AppModel {
     private(set) var libraryTitle: String?
     private(set) var servers: [PlexResource] = []
     private(set) var sections: [PlexDirectory] = []
-    private(set) var books: [Book] = []
-    private(set) var authors: [Author] = []
+    private(set) var books: [Book] = [] {
+        didSet { bookIndex = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }); seriesCache = nil; recentCache = nil }
+    }
+    @ObservationIgnored private var bookIndex: [String: Book] = [:]
+    @ObservationIgnored private var authorIndex: [String: Author] = [:]
+    @ObservationIgnored private var seriesCache: [SeriesGroup]?
+    @ObservationIgnored private var recentCache: [Book]?
+    private(set) var authors: [Author] = [] {
+        didSet { authorIndex = Dictionary(authors.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
     private(set) var isRefreshing = false
     private(set) var isLoadingServers = false
     private(set) var mode: AppMode = AppMode(rawValue: UserDefaults.standard.string(forKey: "app.mode") ?? "") ?? .audiobooks
@@ -311,16 +319,30 @@ final class AppModel {
 
     // MARK: - Queries
 
-    func book(_ id: String) -> Book? { books.first { $0.id == id } }
-    func author(_ id: String) -> Author? { authors.first { $0.id == id } }
+    func book(_ id: String) -> Book? { _ = books; return bookIndex[id] }
+    func author(_ id: String) -> Author? { _ = authors; return authorIndex[id] }
     func books(byAuthor id: String) -> [Book] {
         books.filter { $0.authorID == id }.sorted(by: Self.seriesOrder)
     }
 
+    /// Series groups, cached until the library changes (grouping and sorting the whole library is not free).
     var series: [SeriesGroup] {
-        Dictionary(grouping: books.filter { $0.series != nil }, by: { $0.series ?? "" })
+        _ = books   // keeps views observing the library
+        if let seriesCache { return seriesCache }
+        let built = Dictionary(grouping: books.filter { $0.series != nil }, by: { $0.series ?? "" })
             .map { SeriesGroup(name: $0.key, books: $0.value.sorted(by: Self.seriesOrder)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        seriesCache = built
+        return built
+    }
+
+    /// Books newest first, cached until the library changes.
+    var recentlyAddedBooks: [Book] {
+        _ = books
+        if let recentCache { return recentCache }
+        let built = books.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        recentCache = built
+        return built
     }
 
     /// Plex audio playlists whose items are books from this library, in playlist order.
