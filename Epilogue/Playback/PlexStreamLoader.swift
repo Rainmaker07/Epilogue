@@ -37,9 +37,19 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
 
     // MARK: Creating assets
 
-    /// An asset for `url`. Remote files are loaded through `PlexStreamLoader`; local files play directly.
+    /// An asset for `url`. With the "stream through app connection" setting on, remote files go through `PlexStreamLoader`.
+    static let settingKey = "playback.proxyStreaming"
+    static var proxyEnabled: Bool { UserDefaults.standard.bool(forKey: settingKey) }
+
     static func makeAsset(url: URL, mime: String?) -> AVURLAsset {
-        guard !url.isFileURL, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+        guard !url.isFileURL else { return AVURLAsset(url: url) }
+        // Default: AVPlayer talks to the server itself (with Plex's identifying headers).
+        guard proxyEnabled else {
+            var options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": PlexHTTP.mediaHeaders]
+            if let mime { options[AVURLAssetOverrideMIMETypeKey] = mime }
+            return AVURLAsset(url: url, options: options)
+        }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return AVURLAsset(url: url)
         }
         components.scheme = scheme
@@ -63,7 +73,7 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
         let ext = url.pathExtension.lowercased()
         if key == "audio/mp4" || ["m4b", "m4a", "mp4", "alac"].contains(ext) { return AVFileType.m4a.rawValue }
         if key == "audio/mpeg" || ["mp3", "mpeg"].contains(ext) { return AVFileType.mp3.rawValue }
-        if key == "audio/aac" || ext == "aac" { return AVFileType.aac.rawValue }
+        if key == "audio/aac" || ext == "aac" { return "public.aac-audio" }
         if key == "audio/flac" || ext == "flac" { return "org.xiph.flac" }
         return UTType(filenameExtension: ext)?.identifier ?? "public.audio"
     }
