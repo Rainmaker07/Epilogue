@@ -75,6 +75,25 @@ struct ModePill: View {
     var onSettings: (() -> Void)?
     @Environment(AppModel.self) private var model
 
+    /// Green only while the Plex server answers; grey while checking; red when it can't be reached.
+    private var statusColor: Color {
+        guard model.isOnline else { return .red }
+        switch model.serverConnection {
+        case .connected: return .green
+        case .checking: return .gray
+        case .unreachable: return .red
+        }
+    }
+
+    private var statusText: String {
+        guard model.isOnline else { return "Offline" }
+        switch model.serverConnection {
+        case .connected: return "Connected to server"
+        case .checking: return "Checking connection"
+        case .unreachable: return "Server unreachable"
+        }
+    }
+
     var body: some View {
         Menu {
             Button { model.setMode(.audiobooks) } label: {
@@ -89,12 +108,20 @@ struct ModePill: View {
             }
         } label: {
             HStack(spacing: 8) {
-                Circle().fill(.green).frame(width: 9, height: 9)
+                Circle().fill(statusColor).frame(width: 9, height: 9)
                 Text(mode == .audiobooks ? "Audiobooks" : "Music").font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 4)
         }
         .accessibilityLabel("Switch mode")
+        .accessibilityValue(statusText)
+        .task {
+            while !Task.isCancelled {
+                await model.checkConnection()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .onChange(of: model.isOnline) { Task { await model.checkConnection() } }
     }
 }
 

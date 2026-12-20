@@ -212,6 +212,16 @@ final class AppModel {
     /// True when the device has a network connection.
     var isOnline: Bool { NetworkMonitor.shared.isOnline }
 
+    enum ServerConnection { case checking, connected, unreachable }
+    private(set) var serverConnection: ServerConnection = .checking
+
+    /// Asks the Plex server whether it answers right now (drives the dot in the mode pill).
+    func checkConnection() async {
+        guard isOnline, let server else { serverConnection = .unreachable; return }
+        let reachable = await PlexServer.isReachable(server.baseURL, token: server.token, timeout: 4)
+        serverConnection = reachable ? .connected : .unreachable
+    }
+
     /// Shows the last saved copy of the library immediately, with no network needed.
     func loadCachedLibrary() {
         guard let server, let libraryID, albums.isEmpty else { return }
