@@ -2,7 +2,7 @@ import SwiftUI
 
 struct MusicHomeView: View {
     @Environment(AppModel.self) private var model
-    @State private var showSettings = false
+    @State private var query = ""
 
     var body: some View {
         let music = model.music
@@ -39,15 +39,13 @@ struct MusicHomeView: View {
             }
             .padding(.vertical, 12)
         }
-        .navigationTitle("Listen Now")
+        .navigationTitle("Home")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { ModePill(mode: .music) { showSettings = true } }
+            ToolbarItem(placement: .topBarLeading) { ModePill(mode: .music) }
             ToolbarItem(placement: .topBarTrailing) { StatsPill() }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-            }
         }
-        .sheet(isPresented: $showSettings) { MusicSettingsView() }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Artists, albums, songs, playlists")
+        .overlay { if !query.trimmingCharacters(in: .whitespaces).isEmpty { MusicSearchView(query: $query) } }
         .refreshable { await model.music.refresh() }
         .overlay {
             if music.albums.isEmpty {
@@ -274,7 +272,7 @@ struct PlaylistsView: View {
 struct MusicSearchView: View {
     @Environment(AppModel.self) private var model
     @Environment(MusicEngine.self) private var music
-    @State private var query = ""
+    @Binding var query: String
     @State private var hubs: [PlexHub] = []
     @State private var usingLocal = false
 
@@ -354,8 +352,7 @@ struct MusicSearchView: View {
                 }
             }
         }
-        .navigationTitle("Search")
-        .searchable(text: $query, prompt: "Artists, albums, songs, playlists")
+        .background(Color(.systemBackground))
         .task(id: query) {
             let text = query.trimmingCharacters(in: .whitespaces)
             guard text.count >= 2 else { hubs = []; return }

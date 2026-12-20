@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MusicSettingsView: View {
+    /// True when shown as a tab (no Done button).
+    var embedded = false
     @Environment(AppModel.self) private var model
     @Environment(MusicEngine.self) private var music
     @Environment(\.dismiss) private var dismiss
@@ -60,7 +62,7 @@ struct MusicSettingsView: View {
             }
             .navigationTitle("Music Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { if !embedded { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
             .onChange(of: crossfade) { music.settingsChanged() }
             .sheet(isPresented: $changingLibrary) {
                 NavigationStack {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MusicTab: Hashable {
-    case home, library, playlists, search
+    case home, library, playlists, settings
 }
 
 struct MusicTabView: View {
@@ -14,7 +14,7 @@ struct MusicTabView: View {
                 NavigationStack { MusicSetupView() }
             } else {
                 TabView(selection: $tab) {
-                    Tab("Listen Now", systemImage: "play.circle", value: MusicTab.home) {
+                    Tab("Home", systemImage: "house", value: MusicTab.home) {
                         NavigationStack { MusicHomeView().musicRoutes() }
                     }
                     Tab("Library", systemImage: "music.note.house", value: MusicTab.library) {
@@ -23,8 +23,8 @@ struct MusicTabView: View {
                     Tab("Playlists", systemImage: "music.note.list", value: MusicTab.playlists) {
                         NavigationStack { PlaylistsView().musicRoutes() }
                     }
-                    Tab("Search", systemImage: "magnifyingglass", value: MusicTab.search, role: .search) {
-                        NavigationStack { MusicSearchView().musicRoutes() }
+                    Tab("Settings", systemImage: "gearshape", value: MusicTab.settings) {
+                        MusicSettingsView(embedded: true)
                     }
                 }
                 .playerChrome()
