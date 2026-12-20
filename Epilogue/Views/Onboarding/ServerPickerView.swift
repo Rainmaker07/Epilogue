@@ -70,24 +70,30 @@ struct ServerPickerView: View {
 
 struct LibraryPickerView: View {
     @Environment(AppModel.self) private var model
+    @State private var chosen: Set<String> = []
 
     var body: some View {
         List {
             Section {
                 ForEach(model.sections) { section in
                     Button {
-                        Task { await model.selectLibrary(section) }
+                        if chosen.contains(section.key) { chosen.remove(section.key) } else { chosen.insert(section.key) }
                     } label: {
-                        Label(section.title, systemImage: "books.vertical.fill")
-                            .font(.headline)
-                            .padding(.vertical, 6)
+                        HStack {
+                            Label(section.title, systemImage: "books.vertical.fill")
+                                .font(.headline)
+                            Spacer()
+                            Image(systemName: chosen.contains(section.key) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(chosen.contains(section.key) ? Color.accentColor : .secondary)
+                        }
+                        .padding(.vertical, 6)
                     }
                     .foregroundStyle(.primary)
                 }
             } header: {
                 Text(model.server?.name ?? "")
             } footer: {
-                Text("Choose the music library that holds your audiobooks. Epilogue expects the Prologue-style setup: Album Artist = author, Album = book. Turn on \"Store track progress\" in the library's advanced settings so progress syncs.")
+                Text("Choose one or more music libraries that hold your audiobooks; several are combined into one. Epilogue expects the Prologue-style setup: Album Artist = author, Album = book. Turn on \"Store track progress\" in the library's advanced settings so progress syncs.")
             }
         }
         .overlay {
@@ -104,7 +110,15 @@ struct LibraryPickerView: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Servers") { Task { await model.switchServer() } }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Use Selected") {
+                    let picked = model.sections.filter { chosen.contains($0.key) }
+                    Task { await model.selectLibraries(picked) }
+                }
+                .disabled(chosen.isEmpty)
+            }
         }
+        .onAppear { if chosen.isEmpty { chosen = Set(model.libraryIDs) } }
         .refreshable { await model.loadSections() }
     }
 }

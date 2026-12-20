@@ -17,7 +17,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-None currently.
+- Multiple libraries: choose several Plex libraries for audiobooks and for music and combine them (merged albums/artists/tracks, same-named authors merged, multi-section search). See `AppModel.selectLibraries`, `MusicLibrary.select`, `PlexServer.albumsAndArtists`.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.

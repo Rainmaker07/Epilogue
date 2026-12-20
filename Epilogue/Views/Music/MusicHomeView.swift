@@ -358,7 +358,12 @@ struct MusicSearchView: View {
             guard text.count >= 2 else { hubs = []; return }
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let server = model.server, model.isOnline else { return }
-            if let found = try? await server.search(text, section: model.music.sectionID) {
+            var found: [PlexHub] = []
+            var succeeded = false
+            for id in model.music.sectionIDs {
+                if let part = try? await server.search(text, section: id) { found += part; succeeded = true }
+            }
+            if succeeded {
                 hubs = found
                 usingLocal = false
             } else {

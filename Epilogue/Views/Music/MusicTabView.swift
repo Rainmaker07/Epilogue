@@ -36,24 +36,31 @@ struct MusicTabView: View {
 
 struct MusicSetupView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: Set<String> = []
 
     var body: some View {
         List {
             Section {
                 ForEach(model.music.sections) { section in
                     Button {
-                        Task { await model.music.select(section) }
+                        if chosen.contains(section.key) { chosen.remove(section.key) } else { chosen.insert(section.key) }
                     } label: {
-                        Label(section.title, systemImage: "music.note.house.fill")
-                            .font(.headline)
-                            .padding(.vertical, 6)
+                        HStack {
+                            Label(section.title, systemImage: "music.note.house.fill")
+                                .font(.headline)
+                            Spacer()
+                            Image(systemName: chosen.contains(section.key) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(chosen.contains(section.key) ? Color.accentColor : .secondary)
+                        }
+                        .padding(.vertical, 6)
                     }
                     .foregroundStyle(.primary)
                 }
             } header: {
                 Text(model.server?.name ?? "")
             } footer: {
-                Text("Choose the Plex library that holds your music. It can be a different library from your audiobooks.")
+                Text("Choose one or more Plex libraries that hold your music. Several libraries are combined into one. They can be different from your audiobook libraries.")
             }
         }
         .overlay {
@@ -71,7 +78,20 @@ struct MusicSetupView: View {
                 Button { model.setMode(.audiobooks) } label: { Label("Audiobooks", systemImage: "books.vertical") }
             }
         }
-        .task { await model.music.loadSections() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Use Selected") {
+                    let picked = model.music.sections.filter { chosen.contains($0.key) }
+                    Task { await model.music.select(picked) }
+                    dismiss()
+                }
+                .disabled(chosen.isEmpty)
+            }
+        }
+        .task {
+            chosen = Set(model.music.sectionIDs)
+            await model.music.loadSections()
+        }
         .refreshable { await model.music.loadSections() }
     }
 }

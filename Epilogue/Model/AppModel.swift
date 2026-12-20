@@ -3,6 +3,13 @@ import Observation
 import WidgetKit
 
 /// Everything Epilogue knows about your account, server and library.
+/// The saved library IDs (newer versions store a list; older ones stored one).
+func storedLibraryIDs(_ defaults: UserDefaults, idsKey: String, legacyKey: String) -> [String] {
+    if let ids = defaults.stringArray(forKey: idsKey), !ids.isEmpty { return ids }
+    if let legacy = defaults.string(forKey: legacyKey) { return [legacy] }
+    return []
+}
+
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable {
@@ -14,8 +21,12 @@ final class AppModel {
 
     private(set) var user: PlexUser?
     private(set) var server: PlexServer?
-    private(set) var libraryID: String?
-    private(set) var libraryTitle: String?
+    /// The audiobook libraries combined in the app (one or more).
+    private(set) var libraryIDs: [String] = []
+    private(set) var libraryTitles: [String] = []
+    var libraryID: String? { libraryIDs.first }
+    var libraryTitle: String? { libraryTitles.isEmpty ? nil : libraryTitles.joined(separator: ", ") }
+    @ObservationIgnored private var authorRemap: [String: String] = [:]
     private(set) var servers: [PlexResource] = []
     private(set) var sections: [PlexDirectory] = []
     private(set) var books: [Book] = [] {
@@ -69,9 +80,10 @@ final class AppModel {
         }
         server = saved
         music.server = saved
-        libraryID = defaults.string(forKey: "plex.libraryID")
-        libraryTitle = defaults.string(forKey: "plex.libraryTitle")
-        phase = libraryID == nil ? .choosingLibrary : .ready
+        libraryIDs = storedLibraryIDs(defaults, idsKey: "plex.libraryIDs", legacyKey: "plex.libraryID")
+        libraryTitles = defaults.stringArray(forKey: "plex.libraryTitles")
+            ?? defaults.string(forKey: "plex.libraryTitle").map { [$0] } ?? []
+        phase = libraryIDs.isEmpty ? .choosingLibrary : .ready
         if phase == .ready {
             loadCachedLibrary()
             Task { await loadPlaylistGroups(preferCache: true) }
@@ -94,14 +106,14 @@ final class AppModel {
         Task { await ImagePipeline.shared.clear() }
         Keychain.set(nil, for: "plex.accountToken")
         Keychain.set(nil, for: "plex.serverToken")
-        for key in ["plex.server", "plex.libraryID", "plex.libraryTitle"] { defaults.removeObject(forKey: key) }
+        for key in ["plex.server", "plex.libraryID", "plex.libraryTitle", "plex.libraryIDs", "plex.libraryTitles"] { defaults.removeObject(forKey: key) }
         accountToken = nil
         user = nil
         server = nil
         music.server = nil
         mode = .audiobooks
-        libraryID = nil
-        libraryTitle = nil
+        libraryIDs = []
+        libraryTitles = []
         books = []
         authors = []
         albums = []
@@ -134,9 +146,10 @@ final class AppModel {
             token: resource.accessToken ?? accountToken
         )
         save(server: connected)
-        libraryID = nil
-        libraryTitle = nil
+        libraryIDs = []
+        libraryTitles = []
         defaults.removeObject(forKey: "plex.libraryID")
+        defaults.removeObject(forKey: "plex.libraryIDs")
         phase = .choosingLibrary
         await loadSections()
         return true
@@ -151,11 +164,14 @@ final class AppModel {
         }
     }
 
-    func selectLibrary(_ section: PlexDirectory) async {
-        libraryID = section.key
-        libraryTitle = section.title
-        defaults.set(section.key, forKey: "plex.libraryID")
-        defaults.set(section.title, forKey: "plex.libraryTitle")
+    func selectLibraries(_ chosen: [PlexDirectory]) async {
+        guard !chosen.isEmpty else { return }
+        libraryIDs = chosen.map(\.key)
+        libraryTitles = chosen.map(\.title)
+        defaults.set(libraryIDs, forKey: "plex.libraryIDs")
+        defaults.set(libraryTitles, forKey: "plex.libraryTitles")
+        defaults.removeObject(forKey: "plex.libraryID")
+        defaults.removeObject(forKey: "plex.libraryTitle")
         books = []
         authors = []
         phase = .ready
@@ -224,15 +240,35 @@ final class AppModel {
 
     /// Shows the last saved copy of the library immediately, with no network needed.
     func loadCachedLibrary() {
-        guard let server, let libraryID, albums.isEmpty else { return }
-        guard let cachedAlbums = server.cachedItems("\(libraryID)-type\(PlexServer.MetadataType.album.rawValue)"),
-              let cachedArtists = server.cachedItems("\(libraryID)-type\(PlexServer.MetadataType.artist.rawValue)") else { return }
-        apply(albums: cachedAlbums, artists: cachedArtists)
+        guard let server, !libraryIDs.isEmpty, albums.isEmpty else { return }
+        var cachedAlbums: [PlexMetadata] = []
+        var cachedArtists: [PlexMetadata] = []
+        for id in libraryIDs {
+            guard let a = server.cachedItems("\(id)-type\(PlexServer.MetadataType.album.rawValue)"),
+                  let b = server.cachedItems("\(id)-type\(PlexServer.MetadataType.artist.rawValue)") else { return }
+            cachedAlbums += a
+            cachedArtists += b
+        }
+        apply(albums: PlexServer.unique(cachedAlbums), artists: PlexServer.unique(cachedArtists))
     }
 
     private func apply(albums newAlbums: [PlexMetadata], artists newArtists: [PlexMetadata]) {
         albums = newAlbums
-        authors = newArtists.map(Author.init(plex:)).sorted {
+        // The same author in several libraries is shown once.
+        var byName: [String: String] = [:]
+        var remap: [String: String] = [:]
+        var merged: [Author] = []
+        for author in newArtists.map(Author.init(plex:)) {
+            let name = author.name.lowercased()
+            if let primary = byName[name] {
+                remap[author.id] = primary
+            } else {
+                byName[name] = author.id
+                merged.append(author)
+            }
+        }
+        authorRemap = remap
+        authors = merged.sorted {
             $0.sortName.localizedStandardCompare($1.sortName) == .orderedAscending
         }
         rebuildBooks()
@@ -242,7 +278,7 @@ final class AppModel {
     @ObservationIgnored private var lastRefresh = Date.distantPast
 
     func refresh(force: Bool = true) async {
-        guard let server, let libraryID else { return }
+        guard let server, !libraryIDs.isEmpty else { return }
         if !force, Date().timeIntervalSince(lastRefresh) < 120 { return }
         if !isOnline {
             loadCachedLibrary()
@@ -252,9 +288,7 @@ final class AppModel {
         lastRefresh = Date()
         defer { isRefreshing = false }
         do {
-            async let albumRequest = server.cachedLibraryItems(section: libraryID, type: .album)
-            async let artistRequest = server.cachedLibraryItems(section: libraryID, type: .artist)
-            let (newAlbums, newArtists) = try await (albumRequest, artistRequest)
+            let (newAlbums, newArtists) = try await server.albumsAndArtists(sections: libraryIDs)
             apply(albums: newAlbums, artists: newArtists)
             prefetchCovers()
             indexer.refresh(model: self, force: false)
@@ -314,6 +348,7 @@ final class AppModel {
         books = albums.map {
             var book = Book(plex: $0, overlay: overlays.overlay(for: key($0.ratingKey)))
             book.embeddedNarrators = indexer.embeddedNarrators[$0.ratingKey] ?? []
+            if let id = book.authorID, let primary = authorRemap[id] { book.authorID = primary }
             return book
         }
             .sorted { $0.sortTitle.localizedStandardCompare($1.sortTitle) == .orderedAscending }

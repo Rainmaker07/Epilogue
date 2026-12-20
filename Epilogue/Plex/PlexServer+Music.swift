@@ -92,6 +92,35 @@ extension PlexServer {
 // MARK: - Offline cache
 
 extension PlexServer {
+    /// Albums and artists of several libraries at once, combined.
+    func albumsAndArtists(sections ids: [String]) async throws -> (albums: [PlexMetadata], artists: [PlexMetadata]) {
+        try await withThrowingTaskGroup(of: (Int, [PlexMetadata], [PlexMetadata]).self) { group in
+            for (position, id) in ids.enumerated() {
+                group.addTask {
+                    async let albums = self.cachedLibraryItems(section: id, type: .album)
+                    async let artists = self.cachedLibraryItems(section: id, type: .artist)
+                    return try await (position, albums, artists)
+                }
+            }
+            var parts: [(Int, [PlexMetadata], [PlexMetadata])] = []
+            for try await part in group { parts.append(part) }
+            parts.sort { $0.0 < $1.0 }
+            return (Self.unique(parts.flatMap { $0.1 }), Self.unique(parts.flatMap { $0.2 }))
+        }
+    }
+
+    /// Every song of several libraries, combined.
+    func tracks(sections ids: [String]) async throws -> [PlexMetadata] {
+        var all: [PlexMetadata] = []
+        for id in ids { all += try await cachedLibraryItems(section: id, type: .track) }
+        return Self.unique(all)
+    }
+
+    static func unique(_ items: [PlexMetadata]) -> [PlexMetadata] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0.ratingKey).inserted }
+    }
+
     private func cacheName(_ suffix: String) -> String { "\(machineIdentifier)-\(suffix)" }
 
     /// Paged fetch that also returns the raw responses, so they can be saved for offline browsing.

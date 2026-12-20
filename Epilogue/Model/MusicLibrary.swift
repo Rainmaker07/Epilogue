@@ -4,8 +4,11 @@ import Observation
 /// Your Plex music library: artists, albums, songs and playlists.
 @MainActor @Observable
 final class MusicLibrary {
-    private(set) var sectionID: String?
-    private(set) var sectionTitle: String?
+    /// The music libraries combined in the app (one or more).
+    private(set) var sectionIDs: [String] = []
+    private(set) var sectionTitles: [String] = []
+    var sectionID: String? { sectionIDs.first }
+    var sectionTitle: String? { sectionTitles.isEmpty ? nil : sectionTitles.joined(separator: ", ") }
     private(set) var sections: [PlexDirectory] = []
     private(set) var artists: [PlexMetadata] = []
     private(set) var albums: [PlexMetadata] = []
@@ -23,8 +26,9 @@ final class MusicLibrary {
     @ObservationIgnored private let defaults = UserDefaults.standard
 
     init() {
-        sectionID = defaults.string(forKey: "music.libraryID")
-        sectionTitle = defaults.string(forKey: "music.libraryTitle")
+        sectionIDs = storedLibraryIDs(defaults, idsKey: "music.libraryIDs", legacyKey: "music.libraryID")
+        sectionTitles = defaults.stringArray(forKey: "music.libraryTitles")
+            ?? defaults.string(forKey: "music.libraryTitle").map { [$0] } ?? []
     }
 
     // MARK: Library selection
@@ -38,11 +42,14 @@ final class MusicLibrary {
         }
     }
 
-    func select(_ section: PlexDirectory) async {
-        sectionID = section.key
-        sectionTitle = section.title
-        defaults.set(section.key, forKey: "music.libraryID")
-        defaults.set(section.title, forKey: "music.libraryTitle")
+    func select(_ chosen: [PlexDirectory]) async {
+        guard !chosen.isEmpty else { return }
+        sectionIDs = chosen.map(\.key)
+        sectionTitles = chosen.map(\.title)
+        defaults.set(sectionIDs, forKey: "music.libraryIDs")
+        defaults.set(sectionTitles, forKey: "music.libraryTitles")
+        defaults.removeObject(forKey: "music.libraryID")
+        defaults.removeObject(forKey: "music.libraryTitle")
         reset()
         await loadIfNeeded()
     }
@@ -62,11 +69,24 @@ final class MusicLibrary {
 
     /// Shows the saved copy of the music library right away, with no network needed.
     func loadCached() async {
-        guard let server, let sectionID, albums.isEmpty else { return }
-        async let cachedAlbumList = server.cachedItemsAsync("\(sectionID)-type\(PlexServer.MetadataType.album.rawValue)")
-        async let cachedArtistList = server.cachedItemsAsync("\(sectionID)-type\(PlexServer.MetadataType.artist.rawValue)")
-        async let cachedTrackList = server.cachedItemsAsync("\(sectionID)-type\(PlexServer.MetadataType.track.rawValue)")
-        let (cachedAlbumsResult, cachedArtistsResult, cachedTracksResult) = await (cachedAlbumList, cachedArtistList, cachedTrackList)
+        guard let server, !sectionIDs.isEmpty, albums.isEmpty else { return }
+        var cachedAlbumsResult: [PlexMetadata]?
+        var cachedArtistsResult: [PlexMetadata]?
+        var cachedTracksResult: [PlexMetadata]?
+        for id in sectionIDs {
+            async let cachedAlbumList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.album.rawValue)")
+            async let cachedArtistList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.artist.rawValue)")
+            async let cachedTrackList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.track.rawValue)")
+            let (a, b, c) = await (cachedAlbumList, cachedArtistList, cachedTrackList)
+            if let a, let b {
+                cachedAlbumsResult = (cachedAlbumsResult ?? []) + a
+                cachedArtistsResult = (cachedArtistsResult ?? []) + b
+            }
+            if let c { cachedTracksResult = (cachedTracksResult ?? []) + c }
+        }
+        cachedAlbumsResult = cachedAlbumsResult.map(PlexServer.unique)
+        cachedArtistsResult = cachedArtistsResult.map(PlexServer.unique)
+        cachedTracksResult = cachedTracksResult.map(PlexServer.unique)
         guard albums.isEmpty else { return }
         if let cachedAlbums = cachedAlbumsResult, let cachedArtists = cachedArtistsResult {
             albums = cachedAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
@@ -82,7 +102,7 @@ final class MusicLibrary {
     }
 
     func loadIfNeeded() async {
-        guard let sectionID, loadedSection != sectionID else { return }
+        guard !sectionIDs.isEmpty, loadedSection != sectionIDs.joined(separator: ",") else { return }
         await loadCached()
         await refresh()
     }
@@ -93,18 +113,17 @@ final class MusicLibrary {
     }
 
     func refresh() async {
-        guard let server, let sectionID else { return }
+        guard let server, !sectionIDs.isEmpty else { return }
+        let sectionKey = sectionIDs.joined(separator: ",")
         await loadCached()
-        guard isOnline else { loadedSection = sectionID; return }
+        guard isOnline else { loadedSection = sectionKey; return }
         isLoading = true
         defer { isLoading = false }
         do {
-            async let albumRequest = server.cachedLibraryItems(section: sectionID, type: .album)
-            async let artistRequest = server.cachedLibraryItems(section: sectionID, type: .artist)
-            let (newAlbums, newArtists) = try await (albumRequest, artistRequest)
+            let (newAlbums, newArtists) = try await server.albumsAndArtists(sections: sectionIDs)
             albums = newAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             artists = newArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
-            loadedSection = sectionID
+            loadedSection = sectionKey
         } catch {
             if albums.isEmpty { errorMessage = error.localizedDescription }
         }
@@ -135,11 +154,11 @@ final class MusicLibrary {
     }
 
     func loadTracks() async {
-        guard let server, let sectionID, !tracksLoaded, !isLoadingTracks else { return }
+        guard let server, !sectionIDs.isEmpty, !tracksLoaded, !isLoadingTracks else { return }
         isLoadingTracks = true
         defer { isLoadingTracks = false }
         do {
-            let all = try await server.cachedLibraryItems(section: sectionID, type: .track)
+            let all = try await server.tracks(sections: sectionIDs)
             tracks = all.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             tracksLoaded = true
         } catch {
