@@ -215,7 +215,7 @@ final class PlayerEngine {
             if event.errorStatusCode != 0 { parts.append("server answered HTTP \(event.errorStatusCode)") }
             if let comment = event.errorComment, !comment.isEmpty { parts.append(comment) }
         }
-        let host = (item.asset as? AVURLAsset)?.url.host ?? "unknown host"
+        let host = PlexStreamLoader.realURL(of: item.asset)?.host ?? "unknown host"
         parts.append("from \(host)")
         return parts.joined(separator: " · ")
     }
@@ -237,10 +237,7 @@ final class PlayerEngine {
         guard tracks.indices.contains(index) else { return }
         player.pause()
         let track = tracks[index]
-        var options: [String: Any] = [:]
-        if useMime, let mime = track.mimeType { options[AVURLAssetOverrideMIMETypeKey] = mime }
-        if !track.url.isFileURL { options["AVURLAssetHTTPHeaderFieldsKey"] = PlexHTTP.mediaHeaders }
-        let item = AVPlayerItem(asset: AVURLAsset(url: track.url, options: options))
+        let item = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: track.url, mime: useMime ? track.mimeType : nil))
         watchdog?.cancel()
         if autoplay, !track.url.isFileURL {
             watchdog = Task { [weak self] in
@@ -321,9 +318,7 @@ final class PlayerEngine {
     }
 
     nonisolated static func embeddedChapters(url: URL, mimeType: String?) async -> [Chapter] {
-        var options: [String: Any] = [:]
-        if let mimeType { options[AVURLAssetOverrideMIMETypeKey] = mimeType }
-        let asset = AVURLAsset(url: url, options: options)
+        let asset = PlexStreamLoader.makeAsset(url: url, mime: mimeType)
         guard let groups = try? await asset.loadChapterMetadataGroups(
             bestMatchingPreferredLanguages: Locale.preferredLanguages
         ), !groups.isEmpty else { return [] }

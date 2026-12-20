@@ -83,9 +83,7 @@ final class MetadataIndexer {
 
     /// Reads the composer tag (where audiobooks keep the narrator) from an M4B or MP3.
     nonisolated static func embeddedNarrators(url: URL, mimeType: String?) async -> [String] {
-        var options: [String: Any] = [:]
-        if let mimeType { options[AVURLAssetOverrideMIMETypeKey] = mimeType }
-        let asset = AVURLAsset(url: url, options: options)
+        let asset = PlexStreamLoader.makeAsset(url: url, mime: mimeType)
         guard let formats = try? await asset.load(.availableMetadataFormats) else { return [] }
         for format in formats {
             guard let items = try? await asset.loadMetadata(for: format) else { continue }

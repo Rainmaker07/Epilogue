@@ -268,7 +268,7 @@ final class MusicEngine {
         isPlaying = autoplay
         trackDidStart(track)
         watchdog?.cancel()
-        if autoplay, let streamURL = (item.asset as? AVURLAsset)?.url, !streamURL.isFileURL {
+        if autoplay, let streamURL = PlexStreamLoader.realURL(of: item.asset), !streamURL.isFileURL {
             watchdog = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(15))
                 guard !Task.isCancelled, let self, self.currentItem === item,
@@ -290,12 +290,9 @@ final class MusicEngine {
         } else {
             return nil
         }
-        var options: [String: Any] = [:]
-        if let mime = PlayerEngine.mimeType(container: track.container, file: track.file) {
-            options[AVURLAssetOverrideMIMETypeKey] = mime
-        }
-        if !url.isFileURL { options["AVURLAssetHTTPHeaderFieldsKey"] = PlexHTTP.mediaHeaders }
-        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
+        let item = AVPlayerItem(asset: PlexStreamLoader.makeAsset(
+            url: url, mime: PlayerEngine.mimeType(container: track.container, file: track.file)
+        ))
         statusObservers.removeAll { $0.item.item == nil }
         statusObservers.append((WeakItem(item), item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }

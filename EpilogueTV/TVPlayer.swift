@@ -94,9 +94,7 @@ final class TVPlayer {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         index = newIndex
         let item = items[newIndex]
-        var options: [String: Any] = [:]
-        if let mime = item.mimeType { options[AVURLAssetOverrideMIMETypeKey] = mime }
-        let playerItem = AVPlayerItem(asset: AVURLAsset(url: item.url, options: options))
+        let playerItem = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: item.url, mime: item.mimeType))
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main
         ) { [weak self] _ in
