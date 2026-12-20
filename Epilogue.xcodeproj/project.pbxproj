@@ -66,6 +66,7 @@
 		D4BF5D51526CED45AE9C3697 /* PlexServer+Music.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDFE800F83DBDEAF019C8F9C /* PlexServer+Music.swift */; };
 		D52E5A8365DE689C9D348F74 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D7D993D5FE4D7CEA5B4954 /* CloudSync.swift */; };
 		D6B3C5B8FAA642A2D7F3CC5B /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02C88159CD12DA469AC92707 /* MainTabView.swift */; };
+		DAA38D20E9E9E9141F192C12 /* PlexStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5011E7DB408093364008DE88 /* PlexStreamLoader.swift */; };
 		DCAE1607552C4DF5F825ADA5 /* Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7A11B717395ECE0E686BC3C /* Stats.swift */; };
 		DF57B61BA9E524BEE06BE154 /* LiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A283A28E442D76609306A87E /* LiveActivityIntents.swift */; };
 		E2A7439A985694B5EB804C4B /* TVViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979DB32EF66C3E710736224A /* TVViews.swift */; };
@@ -82,6 +83,7 @@
 		F90CC5BC11B1BFC0BC16F236 /* ContinueListeningWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE8AF046A3AFC54AE758E8A /* ContinueListeningWidget.swift */; };
 		F9F4E9F312FCAE28846CF95B /* PlayerChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 157405F2C73AC105654778B6 /* PlayerChrome.swift */; };
 		FAA32D2CDE05AAD1585A0A23 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F9790F58BBB49E59A54797D /* HomeView.swift */; };
+		FBE30C46E85AA13561A7669D /* PlexStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5011E7DB408093364008DE88 /* PlexStreamLoader.swift */; };
 		FEA7960B3FF41293675877AE /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1145920A3B143FAD4D5BF1FB /* Components.swift */; };
 /* End PBXBuildFile section */
 
@@ -129,6 +131,7 @@
 		39A15AF646A1ABAE92F99A32 /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		42B1D168E777F85A09102F7A /* Book.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Book.swift; sourceTree = "<group>"; };
 		47FF4869453105195E5AB056 /* StringExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StringExtras.swift; sourceTree = "<group>"; };
+		5011E7DB408093364008DE88 /* PlexStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexStreamLoader.swift; sourceTree = "<group>"; };
 		52E32618532C87AD3FAB33C8 /* MusicEQ.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicEQ.swift; sourceTree = "<group>"; };
 		59D4C62C8FA6654B755D3737 /* EpilogueIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpilogueIntents.swift; sourceTree = "<group>"; };
 		5D171E9AB3D0B155BEEB2C09 /* MusicEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicEngine.swift; sourceTree = "<group>"; };
@@ -295,6 +298,7 @@
 				5D171E9AB3D0B155BEEB2C09 /* MusicEngine.swift */,
 				52E32618532C87AD3FAB33C8 /* MusicEQ.swift */,
 				8BAEBECCC5FD8A149D9DE722 /* PlayerEngine.swift */,
+				5011E7DB408093364008DE88 /* PlexStreamLoader.swift */,
 				ED8220BAEE70C44444560DF0 /* ShakeDetector.swift */,
 			);
 			path = Playback;
@@ -561,6 +565,7 @@
 				49208166AD860CA91E799256 /* PlexModels.swift in Sources */,
 				D1B67BA2B0BE3DBC77373BE0 /* PlexServer+Music.swift in Sources */,
 				F5BD9F2A0DFFB552C1FDE249 /* PlexServer.swift in Sources */,
+				FBE30C46E85AA13561A7669D /* PlexStreamLoader.swift in Sources */,
 				71F5D534F4E8E83175384FBE /* PlexTV.swift in Sources */,
 				58CFD6C002AF4540303B5D25 /* StringExtras.swift in Sources */,
 				205E59B9FFD26BA448496F55 /* TVModel.swift in Sources */,
@@ -615,6 +620,7 @@
 				CC8B63D74338DAAA05C260A7 /* PlexModels.swift in Sources */,
 				D4BF5D51526CED45AE9C3697 /* PlexServer+Music.swift in Sources */,
 				65C00BD338B0FDFEA2914F4C /* PlexServer.swift in Sources */,
+				DAA38D20E9E9E9141F192C12 /* PlexStreamLoader.swift in Sources */,
 				4E88E51D6EAE7A3A0DDA1F7B /* PlexTV.swift in Sources */,
 				672D7ABE6A5D041D7B1C552D /* ServerPickerView.swift in Sources */,
 				8E52F3C412E8B85491E9D99C /* SettingsView.swift in Sources */,
