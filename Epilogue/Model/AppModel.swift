@@ -241,6 +241,7 @@ final class AppModel {
             prefetchCovers()
             indexer.refresh(model: self, force: false)
             Task { await loadPlaylistGroups() }
+            Task { await loadPlexProgress() }
         } catch {
             if books.isEmpty { errorMessage = error.localizedDescription }
         }
@@ -356,11 +357,34 @@ final class AppModel {
         return a.sortTitle.localizedStandardCompare(b.sortTitle) == .orderedAscending
     }
 
+    /// Reads where you are in each started book from Plex, so the rings and "time left" are right even on a new device.
+    func loadPlexProgress() async {
+        guard let server else { return }
+        for book in continueListening.prefix(20) where progress.record(for: key(book.id)) == nil && book.trackCount <= 1 {
+            if let tracks = try? await server.cachedChildren(book.id) { notePlexProgress(book.id, tracks: tracks) }
+        }
+    }
+
+    /// Progress read from Plex (what other devices played), used when there is no local record.
+    private(set) var plexFractions: [String: Double] = [:]
+
+    func notePlexProgress(_ id: String, tracks: [PlexMetadata]) {
+        let total = tracks.reduce(0) { $0 + $1.seconds }
+        guard total > 0 else { return }
+        var done = 0.0
+        for track in tracks {
+            if (track.viewCount ?? 0) > 0 { done += track.seconds }
+            else { done += TimeInterval(track.viewOffset ?? 0) / 1000 }
+        }
+        plexFractions[id] = min(1, done / total)
+    }
+
     func progressFraction(_ book: Book) -> Double {
         if book.isFinished { return 1 }
         if let record = progress.record(for: key(book.id)) {
             return record.finished ? 1 : record.fraction
         }
+        if book.trackCount <= 1, let fraction = plexFractions[book.id] { return fraction }
         if book.trackCount > 1 { return Double(book.viewedTrackCount) / Double(book.trackCount) }
         return 0
     }
@@ -415,7 +439,9 @@ final class AppModel {
     /// Chapters/tracks of a book. Saved copies are used when offline, or when `preferCache` is set.
     func tracks(for book: Book, preferCache: Bool = false) async throws -> [PlexMetadata] {
         guard let server else { throw PlexError.notSignedIn }
-        return try await server.cachedChildren(book.id, preferCache: preferCache)
+        let loaded = try await server.cachedChildren(book.id, preferCache: preferCache)
+        notePlexProgress(book.id, tracks: loaded.filter { $0.part != nil })
+        return loaded
             .filter { $0.part != nil }
             .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
     }

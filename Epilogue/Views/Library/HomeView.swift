@@ -157,7 +157,7 @@ struct HomeShelf: View {
     @ViewBuilder private func badge(_ book: Book) -> some View {
         switch section {
         case .continueListening:
-            ProgressRing(fraction: model.progressFraction(book)).offset(x: 8, y: -8)
+            ProgressRing(fraction: model.progressFraction(book)).padding(8)
         case .finished:
             Image(systemName: "checkmark.circle.fill")
                 .font(.title3).foregroundStyle(.white, .green).padding(6)
@@ -173,6 +173,8 @@ struct HomeShelf: View {
         switch section {
         case .continueListening:
             if let remaining = model.remainingTime(book) { return "\(TimeFormat.duration(remaining)) remaining" }
+            let fraction = model.progressFraction(book)
+            if fraction > 0, let total = book.duration { return "\(TimeFormat.duration(total * (1 - fraction))) remaining" }
             return book.duration.map { TimeFormat.duration($0) } ?? "Started"
         case .recentlyAdded:
             guard let added = book.addedAt else { return book.author }
@@ -191,12 +193,13 @@ struct ProgressRing: View {
     var body: some View {
         ZStack {
             Circle().fill(.ultraThinMaterial)
-            Circle().stroke(Color.accentColor.opacity(0.25), lineWidth: 4)
+            Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 4).padding(4)
             Circle().trim(from: 0, to: max(0.03, fraction))
                 .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .padding(4)
         }
-        .frame(width: 30, height: 30)
+        .frame(width: 34, height: 34)
     }
 }
 
