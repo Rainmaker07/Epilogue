@@ -51,6 +51,7 @@ final class PlayerEngine {
     @ObservationIgnored var onError: ((String) -> Void)?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     @ObservationIgnored private var retriedWithoutMime = false
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
 
     private let player = AVPlayer()
     @ObservationIgnored private var server: PlexServer?
@@ -238,7 +239,21 @@ final class PlayerEngine {
         let track = tracks[index]
         var options: [String: Any] = [:]
         if useMime, let mime = track.mimeType { options[AVURLAssetOverrideMIMETypeKey] = mime }
+        if !track.url.isFileURL { options["AVURLAssetHTTPHeaderFieldsKey"] = PlexHTTP.mediaHeaders }
         let item = AVPlayerItem(asset: AVURLAsset(url: track.url, options: options))
+        watchdog?.cancel()
+        if autoplay, !track.url.isFileURL {
+            watchdog = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self, self.player.currentItem === item,
+                      self.player.timeControlStatus != .playing, item.status != .failed else { return }
+                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
+                let check = await PlexHTTP.probe(track.url)
+                guard self.player.currentItem === item, self.player.timeControlStatus != .playing else { return }
+                self.isBuffering = false
+                self.onError?("Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason).")
+            }
+        }
         item.audioTimePitchAlgorithm = .spectral
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }

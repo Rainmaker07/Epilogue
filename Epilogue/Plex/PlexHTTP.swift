@@ -98,6 +98,28 @@ enum PlexHTTP {
         return data
     }
 
+    /// Headers for media requests made by AVPlayer, so Plex sees a normal, identified client.
+    static var mediaHeaders: [String: String] {
+        var headers = PlexIdentity.headers
+        headers["Accept"] = nil
+        return headers
+    }
+
+    /// Asks the server for the first bytes of a stream and says what came back (used to explain a stuck player).
+    static func probe(_ url: URL) async -> String {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        for (key, value) in mediaHeaders { request.setValue(value, forHTTPHeaderField: key) }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return "no HTTP response" }
+            let type = http.value(forHTTPHeaderField: "Content-Type") ?? "unknown type"
+            return "HTTP \(http.statusCode), \(type), \(data.count) bytes received, range support: \(http.statusCode == 206 ? "yes" : "no")"
+        } catch {
+            return "request failed: \(error.localizedDescription)"
+        }
+    }
+
     static func decode<T: Decodable>(_ type: T.Type, _ request: URLRequest) async throws -> T {
         let data = try await send(request)
         return try JSONDecoder().decode(T.self, from: data)

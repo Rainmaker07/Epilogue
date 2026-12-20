@@ -38,6 +38,7 @@ final class MusicEngine {
     @ObservationIgnored private var generation = 0
     private final class WeakItem { weak var item: AVPlayerItem?; init(_ item: AVPlayerItem) { self.item = item } }
     @ObservationIgnored private var statusObservers: [(item: WeakItem, token: NSKeyValueObservation)] = []
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var queueUpdated: Date?
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -266,6 +267,18 @@ final class MusicEngine {
         if autoplay { player.play() }
         isPlaying = autoplay
         trackDidStart(track)
+        watchdog?.cancel()
+        if autoplay, let streamURL = (item.asset as? AVURLAsset)?.url, !streamURL.isFileURL {
+            watchdog = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self, self.currentItem === item,
+                      self.player.timeControlStatus != .playing, item.status != .failed else { return }
+                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
+                let check = await PlexHTTP.probe(streamURL)
+                guard self.currentItem === item, self.player.timeControlStatus != .playing else { return }
+                self.model.errorMessage = "Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason)."
+            }
+        }
     }
 
     private func makeItem(for track: MusicTrack) -> AVPlayerItem? {
@@ -281,6 +294,7 @@ final class MusicEngine {
         if let mime = PlayerEngine.mimeType(container: track.container, file: track.file) {
             options[AVURLAssetOverrideMIMETypeKey] = mime
         }
+        if !url.isFileURL { options["AVURLAssetHTTPHeaderFieldsKey"] = PlexHTTP.mediaHeaders }
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
         statusObservers.removeAll { $0.item.item == nil }
         statusObservers.append((WeakItem(item), item.observe(\.status, options: [.new]) { [weak self] item, _ in
