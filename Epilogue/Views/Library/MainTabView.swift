@@ -157,6 +157,10 @@ struct BookContextMenu: ViewModifier {
                     Label("Download", systemImage: "arrow.down.circle")
                 }
             }
+            Button { model.home.toggleReadingList(book.id) } label: {
+                Label(model.home.isInReadingList(book.id) ? "Remove from Reading List" : "Add to Reading List",
+                      systemImage: model.home.isInReadingList(book.id) ? "bookmark.slash" : "bookmark")
+            }
             if model.isFinished(book) {
                 Button { Task { await model.setFinished(book, finished: false) } } label: {
                     Label("Mark as Unplayed", systemImage: "arrow.uturn.backward")

@@ -49,6 +49,10 @@ struct BookDetailView: View {
                     Button {
                         Task { await player.start(book, model: model, from: 0) }
                     } label: { Label("Play from Beginning", systemImage: "backward.end") }
+                    Button { model.home.toggleReadingList(book.id) } label: {
+                        Label(model.home.isInReadingList(book.id) ? "Remove from Reading List" : "Add to Reading List",
+                              systemImage: model.home.isInReadingList(book.id) ? "bookmark.slash" : "bookmark")
+                    }
                     if model.isFinished(book) {
                         Button { Task { await model.setFinished(book, finished: false) } } label: {
                             Label("Mark as Unplayed", systemImage: "arrow.uturn.backward")

@@ -1,73 +1,54 @@
 import SwiftUI
 
+/// The audiobook Home screen. Which sections show, and their order, is set in the customize sheet.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @State private var showCustomize = false
+    @State private var showDownloads = false
     @State private var showSettings = false
+    @State private var showStats = false
+    @State private var query = ""
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 34) {
+            VStack(alignment: .leading, spacing: 30) {
                 OfflineBanner()
-                if !model.continueListening.isEmpty {
-                    section("Continue Listening") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 14) {
-                                ForEach(model.continueListening.prefix(12)) { book in
-                                    ContinueCard(book: book)
-                                }
-                            }
-                            .scrollTargetLayout()
-                        }
-                        .scrollTargetBehavior(.viewAligned)
-                        .contentMargins(.horizontal, 20, for: .scrollContent)
-                    }
-                }
-
-                if !model.recentlyAdded.isEmpty {
-                    shelf("Recently Added", books: model.recentlyAdded)
-                }
-
-                if !model.downloadedBooks.isEmpty {
-                    shelf("Downloaded", books: model.downloadedBooks)
-                }
-
-                if !model.collections.isEmpty {
-                    section("Collections") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(model.collections, id: \.self) { name in
-                                    NavigationLink(value: Route.collection(name)) {
-                                        Label(name, systemImage: "rectangle.stack")
-                                            .font(.subheadline.weight(.medium))
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 9)
-                                            .glassEffect(.regular.interactive(), in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .contentMargins(.horizontal, 20, for: .scrollContent)
-                    }
+                ForEach(model.home.sections.filter(\.enabled)) { entry in
+                    sectionView(entry.id)
                 }
             }
             .padding(.vertical, 12)
         }
-        .navigationTitle("Listen Now")
+        .navigationTitle("Home")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { model.setMode(.music) } label: { Image(systemName: "music.note") }
-                    .accessibilityLabel("Switch to Music")
+                ModePill(mode: .audiobooks) { showSettings = true }
             }
-            ToolbarItem(placement: .topBarTrailing) { StatsPill() }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                Button { showDownloads = true } label: { Image(systemName: "tray.and.arrow.down") }
+                    .accessibilityLabel("Downloads")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showCustomize = true } label: { Image(systemName: "slider.horizontal.3") }
+                    .accessibilityLabel("Customize Home")
             }
         }
+        .searchable(text: $query, prompt: "Search books and authors")
+        .overlay { if !query.trimmingCharacters(in: .whitespaces).isEmpty { HomeSearchResults(query: query) } }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showCustomize) { HomeCustomizeView() }
+        .sheet(isPresented: $showDownloads) { DownloadsView() }
+        .sheet(isPresented: $showStats) {
+            NavigationStack {
+                StatsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showStats = false } }
+                    }
+            }
+        }
         .refreshable { await model.refresh() }
         .overlay {
-            if model.books.isEmpty {
+            if model.books.isEmpty, query.isEmpty {
                 if model.isRefreshing {
                     ProgressView("Loading your library…")
                 } else {
@@ -81,22 +62,86 @@ struct HomeView: View {
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.system(.title2, design: .serif).weight(.bold))
-                .padding(.horizontal, 20)
-            content()
+    @ViewBuilder private func sectionView(_ section: HomeSection) -> some View {
+        switch section {
+        case .stats:
+            StatsTiles { showStats = true }
+        default:
+            let books = model.books(for: section)
+            if !books.isEmpty {
+                HomeShelf(section: section, books: books)
+            }
         }
     }
+}
 
-    private func shelf(_ title: String, books: [Book]) -> some View {
-        section(title) {
+// MARK: - Mode switcher
+
+/// The "● Audiobooks" pill. Switches between audiobooks and music, and opens settings.
+struct ModePill: View {
+    let mode: AppMode
+    var onSettings: (() -> Void)?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button { model.setMode(.audiobooks) } label: {
+                Label("Audiobooks", systemImage: mode == .audiobooks ? "checkmark" : "books.vertical")
+            }
+            Button { model.setMode(.music) } label: {
+                Label("Music", systemImage: mode == .music ? "checkmark" : "music.note")
+            }
+            if let onSettings {
+                Divider()
+                Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(.green).frame(width: 9, height: 9)
+                Text(mode == .audiobooks ? "Audiobooks" : "Music").font(.subheadline.weight(.semibold))
+            }
+            .padding(.horizontal, 4)
+        }
+        .accessibilityLabel("Switch mode")
+    }
+}
+
+// MARK: - Shelves
+
+struct HomeShelf: View {
+    let section: HomeSection
+    let books: [Book]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(value: Route.homeList(section)) {
+                HStack {
+                    Text(section.title)
+                        .font(.system(.title2, design: .serif).weight(.bold))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 20)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(books) { book in
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(books.prefix(15)) { book in
                         NavigationLink(value: Route.book(book.id)) {
-                            BookTile(book: book).frame(width: 140)
+                            VStack(alignment: .leading, spacing: 6) {
+                                CoverView(url: model.imageURL(book.thumb, size: 400), title: book.title, cornerRadius: 10)
+                                    .frame(width: 150, height: 150)
+                                    .overlay(alignment: .topTrailing) { badge(book) }
+                                    .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+                                Text(caption(book))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .frame(width: 150, alignment: .leading)
+                            }
                         }
                         .buttonStyle(.plain)
                         .bookContextMenu(book)
@@ -108,71 +153,196 @@ struct HomeView: View {
             .contentMargins(.horizontal, 20, for: .scrollContent)
         }
     }
-}
 
-struct ContinueCard: View {
-    let book: Book
-    @Environment(AppModel.self) private var model
-    @Environment(PlayerEngine.self) private var player
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            NavigationLink(value: Route.book(book.id)) {
-                HStack(spacing: 14) {
-                    CoverView(url: model.imageURL(book.thumb, size: 300), title: book.title, cornerRadius: 8)
-                        .frame(width: 104, height: 104)
-                        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(book.title)
-                            .font(.system(.headline, design: .serif))
-                            .lineLimit(2)
-                        Text(book.author)
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        ProgressView(value: model.progressFraction(book))
-                            .tint(.white)
-                        Text(remainingText)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
-                    .padding(.trailing, 44)
-                    Spacer(minLength: 0)
-                }
-                .padding(14)
-                .frame(width: 330, height: 132)
-                .background {
-                    ArtworkBackdrop(url: model.imageURL(book.thumb, size: 300), dim: 0.35)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                }
-                .foregroundStyle(.white)
+    @ViewBuilder private func badge(_ book: Book) -> some View {
+        switch section {
+        case .continueListening:
+            ProgressRing(fraction: model.progressFraction(book)).offset(x: 8, y: -8)
+        case .finished:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.title3).foregroundStyle(.white, .green).padding(6)
+        default:
+            if model.downloads.state(for: model.key(book.id)) == .downloaded {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.title3).foregroundStyle(.white, .green).padding(6)
             }
-            .buttonStyle(.plain)
-            .bookContextMenu(book)
-
-            Button {
-                Task {
-                    if player.book?.id == book.id {
-                        player.togglePlayPause()
-                    } else {
-                        await player.start(book, model: model)
-                    }
-                }
-            } label: {
-                Image(systemName: player.book?.id == book.id && player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .padding(12)
         }
     }
 
-    private var remainingText: String {
-        if let remaining = model.remainingTime(book) { return "\(TimeFormat.duration(remaining)) left" }
-        let percent = Int(model.progressFraction(book) * 100)
-        return percent > 0 ? "\(percent)% complete" : "Started"
+    private func caption(_ book: Book) -> String {
+        switch section {
+        case .continueListening:
+            if let remaining = model.remainingTime(book) { return "\(TimeFormat.duration(remaining)) remaining" }
+            return book.duration.map { TimeFormat.duration($0) } ?? "Started"
+        case .recentlyAdded:
+            guard let added = book.addedAt else { return book.author }
+            return added.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        case .finished:
+            return model.lastPlayed(book).map { $0.formatted(date: .abbreviated, time: .omitted) } ?? book.author
+        default:
+            return book.author
+        }
+    }
+}
+
+struct ProgressRing: View {
+    let fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle().fill(.ultraThinMaterial)
+            Circle().stroke(Color.accentColor.opacity(0.25), lineWidth: 4)
+            Circle().trim(from: 0, to: max(0.03, fraction))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 30, height: 30)
+    }
+}
+
+// MARK: - Stats tiles
+
+struct StatsTiles: View {
+    var onOpen: () -> Void
+    @Environment(AppModel.self) private var model
+    @AppStorage("home.timeRange") private var range = 1
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(model.home.tiles.filter(\.enabled)) { entry in
+                    tile(entry.id)
+                        .onTapGesture(perform: onOpen)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .contentMargins(.horizontal, 20, for: .scrollContent)
+    }
+
+    @ViewBuilder private func tile(_ kind: StatTile) -> some View {
+        switch kind {
+        case .listeningTime:
+            let days = model.stats.daily(range)
+            let total = days.reduce(0) { $0 + $1.seconds }
+            card(title: "Listening Time", accessory: {
+                Menu {
+                    Picker("Range", selection: $range) {
+                        Text("Today").tag(1)
+                        Text("7 Days").tag(7)
+                        Text("30 Days").tag(30)
+                    }
+                } label: {
+                    Text(range == 1 ? "Today" : "\(range) Days")
+                        .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 6)
+                        .glassEffect(.regular, in: Capsule())
+                }
+            }) {
+                HStack(spacing: 14) {
+                    Image(systemName: "clock.fill").font(.title).frame(width: 44)
+                    VStack(alignment: .leading) {
+                        Text(TimeFormat.duration(total)).font(.system(.largeTitle, design: .serif).weight(.bold))
+                        if range > 1 {
+                            Text("\(TimeFormat.duration(total / Double(range))) a day")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        case .listeningStreak:
+            let streak = model.stats.streak
+            card(title: "Listening Streak", accessory: { EmptyView() }) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 14) {
+                        Image(systemName: "calendar").font(.title).frame(width: 44)
+                        Text(streak == 1 ? "1 day" : "\(streak) days").font(.system(.largeTitle, design: .serif).weight(.bold))
+                    }
+                    weekDots
+                }
+            }
+        case .booksFinished:
+            let finished = model.books.filter { model.isFinished($0) }.count
+            card(title: "Books Finished", accessory: { EmptyView() }) {
+                HStack(spacing: 14) {
+                    Image(systemName: "checkmark.circle.fill").font(.title).frame(width: 44)
+                    Text("\(finished)").font(.system(.largeTitle, design: .serif).weight(.bold))
+                }
+            }
+        }
+    }
+
+    private var weekDots: some View {
+        let calendar = Calendar.current
+        let totals = model.stats.dayTotals
+        return HStack(spacing: 8) {
+            ForEach((0..<7).reversed(), id: \.self) { offset in
+                let date = calendar.date(byAdding: .day, value: -offset, to: Date()) ?? Date()
+                let active = (totals[StatsStore.dayKey(date)] ?? 0) >= 60
+                let letter = String(calendar.veryShortWeekdaySymbols[calendar.component(.weekday, from: date) - 1])
+                Text(letter)
+                    .font(.caption2.weight(.bold))
+                    .frame(width: 22, height: 22)
+                    .foregroundStyle(active ? .white : .secondary)
+                    .background(Circle().fill(active ? Color.green : Color.clear))
+                    .overlay(Circle().stroke(Color.secondary.opacity(0.5), lineWidth: active ? 0 : 1.5))
+            }
+        }
+    }
+
+    private func card<Accessory: View, Content: View>(
+        title: String, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(title).font(.system(.title3, design: .serif).weight(.semibold)).foregroundStyle(.secondary)
+                accessory()
+            }
+            content()
+        }
+        .padding(18)
+        .frame(minWidth: 250, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+}
+
+// MARK: - Search
+
+struct HomeSearchResults: View {
+    let query: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        let books = model.books.filter { book in
+            [book.title, book.author, book.series ?? ""].contains { $0.localizedCaseInsensitiveContains(text) }
+                || book.narrators.contains { $0.localizedCaseInsensitiveContains(text) }
+        }
+        let authors = model.authors.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        List {
+            if !authors.isEmpty {
+                Section("Authors") {
+                    ForEach(authors.prefix(10)) { author in
+                        NavigationLink(value: Route.author(author.id)) {
+                            HStack(spacing: 12) {
+                                AuthorAvatar(url: model.imageURL(author.thumb, size: 120), name: author.name, size: 40)
+                                Text(author.name)
+                            }
+                        }
+                    }
+                }
+            }
+            if !books.isEmpty {
+                Section("Books") {
+                    ForEach(books.prefix(60)) { book in
+                        NavigationLink(value: Route.book(book.id)) { BookRow(book: book) }
+                    }
+                }
+            }
+        }
+        .background(Color(.systemBackground))
+        .overlay {
+            if books.isEmpty && authors.isEmpty { ContentUnavailableView.search(text: text) }
+        }
     }
 }

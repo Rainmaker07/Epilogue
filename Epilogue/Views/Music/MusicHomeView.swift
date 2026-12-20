@@ -41,10 +41,7 @@ struct MusicHomeView: View {
         }
         .navigationTitle("Listen Now")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { model.setMode(.audiobooks) } label: { Image(systemName: "books.vertical") }
-                    .accessibilityLabel("Switch to Audiobooks")
-            }
+            ToolbarItem(placement: .topBarLeading) { ModePill(mode: .music) { showSettings = true } }
             ToolbarItem(placement: .topBarTrailing) { StatsPill() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }

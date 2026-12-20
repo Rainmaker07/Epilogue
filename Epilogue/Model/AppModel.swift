@@ -33,6 +33,7 @@ final class AppModel {
     let bookmarks = BookmarkStore()
     @ObservationIgnored let cloud: CloudSync
     let indexer = MetadataIndexer()
+    let home = HomeLayoutStore()
 
     @ObservationIgnored private var albums: [PlexMetadata] = []
     @ObservationIgnored private var accountToken: String?

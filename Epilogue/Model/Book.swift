@@ -112,4 +112,5 @@ enum Route: Hashable {
     case collection(String)
     case genre(String)
     case narrator(String)
+    case homeList(HomeSection)
 }
