@@ -121,8 +121,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID || vars.APPLE_TEAM_ID }}
+      BUNDLE_ID: ${{ secrets.BUNDLE_ID || vars.BUNDLE_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
@@ -132,8 +132,8 @@ jobs:
       - name: Check signing configuration
         run: |
           missing=""
-          [ -z "$TEAM_ID" ] && missing="$missing APPLE_TEAM_ID(variable)"
-          [ -z "$BUNDLE_ID" ] && missing="$missing BUNDLE_ID(variable)"
+          [ -z "$TEAM_ID" ] && missing="$missing APPLE_TEAM_ID(secret)"
+          [ -z "$BUNDLE_ID" ] && missing="$missing BUNDLE_ID(secret)"
           [ -z "$ASC_KEY_ID" ] && missing="$missing ASC_KEY_ID(secret)"
           [ -z "$ASC_ISSUER_ID" ] && missing="$missing ASC_ISSUER_ID(secret)"
           [ -z "$ASC_KEY_P8" ] && missing="$missing ASC_KEY_P8(secret)"

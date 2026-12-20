@@ -67,8 +67,7 @@ One App Store Connect app holds both the iPhone and the Apple TV build (they sha
 2. App Store Connect → Apps → **+ New App**: platforms **iOS** and **tvOS**, any name, the bundle ID you chose (for example `com.yourname.epilogue`; register it under Identifiers first if it isn't in the list), SKU anything.
 3. App Store Connect → Users and Access → Integrations → App Store Connect API → generate a key with the **Admin** role. Note the **Key ID** and **Issuer ID**, and download the `.p8` file (only possible once).
 4. GitHub → repo → Settings → Secrets and variables → Actions:
-   * Variables: `APPLE_TEAM_ID` (your Team ID) and `BUNDLE_ID` (the bundle ID from step 2)
-   * Secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (paste the full contents of the `.p8` file)
+   * Secrets (variables with the same names also work): `APPLE_TEAM_ID` (your Team ID), `BUNDLE_ID` (the bundle ID from step 2), `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (paste the full contents of the `.p8` file)
 5. Push a commit containing `[testflight]` (or Actions → Run workflow → tick TestFlight). Both apps upload; after a few minutes of processing they appear in App Store Connect → TestFlight.
 6. In TestFlight, add yourself as an internal tester (Users and Access first if needed) and install the **TestFlight** app on your iPhone and Apple TV.
 
