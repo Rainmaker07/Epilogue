@@ -8,7 +8,7 @@ struct SettingsView: View {
     @AppStorage("player.skipForward") private var skipForward: Double = 30
     @AppStorage("player.smartRewind") private var smartRewind = true
     @AppStorage("player.shakeExtend") private var shakeExtend = true
-    @AppStorage(PlexStreamLoader.settingKey) private var proxyStreaming = false
+    @AppStorage(PlexStreamLoader.settingKey) private var proxyStreaming = true
     @AppStorage("player.liveActivity") private var liveActivity = true
     @AppStorage(CloudSync.enabledKey) private var iCloudSync = true
     @AppStorage("downloads.cellular") private var downloadOnCellular = false
@@ -82,7 +82,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Smart rewind goes back a few seconds when you resume after a pause, longer the longer you've been away. Turn on \"Stream through app connection\" if audio won't start, for example when using a VPN (restart the book after changing it).")
+                    Text("Smart rewind goes back a few seconds when you resume after a pause, longer the longer you've been away. \"Stream through app connection\" is on by default because it starts reliably; turn it off if audio misbehaves (restart the book after changing it).")
                 }
 
                 Section {

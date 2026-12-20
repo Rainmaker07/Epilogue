@@ -39,11 +39,11 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
 
     /// An asset for `url`. With the "stream through app connection" setting on, remote files go through `PlexStreamLoader`.
     static let settingKey = "playback.proxyStreaming"
-    static var proxyEnabled: Bool { UserDefaults.standard.bool(forKey: settingKey) }
+    static var proxyEnabled: Bool { UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true }
 
     static func makeAsset(url: URL, mime: String?) -> AVURLAsset {
         guard !url.isFileURL else { return AVURLAsset(url: url) }
-        // Default: AVPlayer talks to the server itself (with Plex's identifying headers).
+        // Setting off: AVPlayer talks to the server itself (with Plex's identifying headers).
         guard proxyEnabled else {
             var options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": PlexHTTP.mediaHeaders]
             if let mime { options[AVURLAssetOverrideMIMETypeKey] = mime }
