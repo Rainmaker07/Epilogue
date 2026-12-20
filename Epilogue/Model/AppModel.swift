@@ -358,6 +358,24 @@ final class AppModel {
         return a.sortTitle.localizedStandardCompare(b.sortTitle) == .orderedAscending
     }
 
+    /// Checks the server connection and an actual audio request, and describes the result in plain text.
+    func testConnection() async -> String {
+        guard let server else { return "Not connected to a server." }
+        let base = server.baseURL
+        var lines = ["Address: \(base.scheme ?? "?")://\(base.host ?? "?"):\(base.port.map(String.init) ?? "default")"]
+        let started = Date()
+        let reachable = await PlexServer.isReachable(base, token: server.token, timeout: 8)
+        lines.append("Server answers: \(reachable ? "yes" : "no") (\(Int(Date().timeIntervalSince(started) * 1000)) ms)")
+        if let book = books.first, let tracks = try? await tracks(for: book, preferCache: false), let part = tracks.first?.part {
+            let begun = Date()
+            let result = await PlexHTTP.probe(server.streamURL(partKey: part.key))
+            lines.append("Audio request (\(book.title)): \(result) (\(Int(Date().timeIntervalSince(begun) * 1000)) ms)")
+        } else {
+            lines.append("Audio request: no book to test with")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// Reads where you are in each started book from Plex, so the rings and "time left" are right even on a new device.
     func loadPlexProgress() async {
         guard let server else { return }

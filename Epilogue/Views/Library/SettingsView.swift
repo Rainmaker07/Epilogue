@@ -13,6 +13,8 @@ struct SettingsView: View {
     @AppStorage("downloads.cellular") private var downloadOnCellular = false
     @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
     @State private var imageBytes: Int64 = 0
+    @State private var testResult: String?
+    @State private var testing = false
     @State private var confirmSignOut = false
     @State private var confirmClearDownloads = false
 
@@ -31,6 +33,24 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink("Metadata") { MetadataSettingsView() }
+                }
+
+                Section {
+                    Button {
+                        testing = true
+                        Task {
+                            testResult = await model.testConnection()
+                            testing = false
+                        }
+                    } label: {
+                        HStack {
+                            Text("Test Connection")
+                            if testing { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(testing)
+                } footer: {
+                    Text("Checks that this device can reach your server and start an audio stream.")
                 }
 
                 Section("Plex") {
@@ -119,6 +139,11 @@ struct SettingsView: View {
             .onChange(of: iCloudSync) { if iCloudSync { model.cloud.syncNow() } }
             .onChange(of: skipBack) { player.refreshRemoteSkipIntervals() }
             .onChange(of: skipForward) { player.refreshRemoteSkipIntervals() }
+            .alert("Connection Test", isPresented: Binding(get: { testResult != nil }, set: { if !$0 { testResult = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(testResult ?? "")
+            }
             .confirmationDialog("Sign out of Plex?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {
                     player.stop()
