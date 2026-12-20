@@ -170,18 +170,18 @@ jobs:
           grep -q "ARCHIVE SUCCEEDED" archive-ios.log
 
       - name: Archive tvOS
+        continue-on-error: true
         run: |
           set -o pipefail
+          # Unsigned archive: the export step below signs it for distribution with the API key,
+          # so no Apple TV needs to be registered as a development device.
           xcodebuild archive \
             -project Epilogue.xcodeproj \
             -scheme EpilogueTV \
             -configuration Release \
             -destination 'generic/platform=tvOS' \
             -archivePath "$RUNNER_TEMP/Epilogue-tvOS.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGNING_ALLOWED=NO \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             EPILOGUE_BUNDLE_ID="$BUNDLE_ID" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
@@ -201,7 +201,9 @@ jobs:
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
+          failed=""
           for platform in iOS tvOS; do
+            if [ ! -d "$RUNNER_TEMP/Epilogue-$platform.xcarchive" ]; then echo "::error::No $platform archive"; failed="$failed $platform"; continue; fi
             echo "=== Uploading $platform ==="
             xcodebuild -exportArchive \
               -archivePath "$RUNNER_TEMP/Epilogue-$platform.xcarchive" \
@@ -210,8 +212,9 @@ jobs:
               -allowProvisioningUpdates \
               -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
               -authenticationKeyID "$ASC_KEY_ID" \
-              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" || { echo "::error::$platform upload failed"; failed="$failed $platform"; }
           done
+          [ -z "$failed" ] || { echo "Failed:$failed"; exit 1; }
 
       - name: Upload logs
         if: always()
