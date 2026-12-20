@@ -117,3 +117,27 @@ struct StatsView: View {
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
+
+
+/// Today's listening time as a small pill; tapping opens the full stats.
+struct StatsPill: View {
+    @Environment(AppModel.self) private var model
+    @State private var showStats = false
+
+    var body: some View {
+        let today = model.stats.dayTotals[StatsStore.dayKey(Date())] ?? 0
+        Button { showStats = true } label: {
+            Label(today < 60 ? "Today" : TimeFormat.duration(today), systemImage: "chart.bar.xaxis")
+                .font(.subheadline.weight(.semibold))
+        }
+        .accessibilityLabel("Listening stats")
+        .sheet(isPresented: $showStats) {
+            NavigationStack {
+                StatsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showStats = false } }
+                    }
+            }
+        }
+    }
+}

@@ -45,6 +45,7 @@ struct MusicHomeView: View {
                 Button { model.setMode(.audiobooks) } label: { Image(systemName: "books.vertical") }
                     .accessibilityLabel("Switch to Audiobooks")
             }
+            ToolbarItem(placement: .topBarTrailing) { StatsPill() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
             }

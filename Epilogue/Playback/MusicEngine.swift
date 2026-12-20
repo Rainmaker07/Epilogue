@@ -171,6 +171,7 @@ final class MusicEngine {
         players.forEach { $0.pause() }
         isPlaying = false
         updateNowPlaying()
+        model.stats.flush()
         queueChanged()
     }
 
@@ -413,6 +414,7 @@ final class MusicEngine {
         syncCounter += 0.5
         if syncCounter >= 30 { syncCounter = 0; queueChanged() }
         listened += 0.5
+        if !isBuffering { model.stats.add(0.5, bookKey: "music:listening") }
         let fade = min(Self.crossfadeSeconds, duration / 3)
         if fade > 0, !fading, nextOnIdle, nextItem != nil, duration > 0, duration - position <= fade, position > 1 {
             beginCrossfade(length: fade)
