@@ -200,8 +200,8 @@ final class AppModel {
     /// Shows the last saved copy of the library immediately, with no network needed.
     func loadCachedLibrary() {
         guard let server, let libraryID, albums.isEmpty else { return }
-        guard let cachedAlbums = server.cachedItems("\(libraryID)-type\(MetadataType.album.rawValue)"),
-              let cachedArtists = server.cachedItems("\(libraryID)-type\(MetadataType.artist.rawValue)") else { return }
+        guard let cachedAlbums = server.cachedItems("\(libraryID)-type\(PlexServer.MetadataType.album.rawValue)"),
+              let cachedArtists = server.cachedItems("\(libraryID)-type\(PlexServer.MetadataType.artist.rawValue)") else { return }
         apply(albums: cachedAlbums, artists: cachedArtists)
     }
 

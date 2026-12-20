@@ -63,12 +63,12 @@ final class MusicLibrary {
     /// Shows the saved copy of the music library right away, with no network needed.
     func loadCached() {
         guard let server, let sectionID, albums.isEmpty else { return }
-        if let cachedAlbums = server.cachedItems("\(sectionID)-type\(MetadataType.album.rawValue)"),
-           let cachedArtists = server.cachedItems("\(sectionID)-type\(MetadataType.artist.rawValue)") {
+        if let cachedAlbums = server.cachedItems("\(sectionID)-type\(PlexServer.MetadataType.album.rawValue)"),
+           let cachedArtists = server.cachedItems("\(sectionID)-type\(PlexServer.MetadataType.artist.rawValue)") {
             albums = cachedAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             artists = cachedArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
         }
-        if let cachedTracks = server.cachedItems("\(sectionID)-type\(MetadataType.track.rawValue)") {
+        if let cachedTracks = server.cachedItems("\(sectionID)-type\(PlexServer.MetadataType.track.rawValue)") {
             tracks = cachedTracks.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             tracksLoaded = true
         }
