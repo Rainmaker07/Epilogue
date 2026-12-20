@@ -62,7 +62,6 @@ struct AlbumGrid: View {
 struct HeartButton: View {
     let id: String
     let rating: Double?
-    var plusStyle = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -70,8 +69,8 @@ struct HeartButton: View {
         Button {
             Task { await model.music.setFavourite(id, !favourite) }
         } label: {
-            Image(systemName: plusStyle ? (favourite ? "checkmark.circle.fill" : "plus.circle") : (favourite ? "heart.fill" : "heart"))
-                .foregroundStyle(favourite ? (plusStyle ? Color.green : Color.pink) : Color.primary)
+            Image(systemName: favourite ? "heart.fill" : "heart")
+                .foregroundStyle(favourite ? Color.pink : Color.primary)
                 .contentTransition(.symbolEffect(.replace))
         }
         .sensoryFeedback(.selection, trigger: favourite)
