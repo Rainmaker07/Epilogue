@@ -71,6 +71,7 @@
 		DCAE1607552C4DF5F825ADA5 /* Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7A11B717395ECE0E686BC3C /* Stats.swift */; };
 		DF57B61BA9E524BEE06BE154 /* LiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A283A28E442D76609306A87E /* LiveActivityIntents.swift */; };
 		E2A7439A985694B5EB804C4B /* TVViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979DB32EF66C3E710736224A /* TVViews.swift */; };
+		E3BC2440FD57045441EC278B /* TVTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B07C4551B665FB8D134AFE /* TVTheme.swift */; };
 		E9B04A5EC0B7A951C0FF882E /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B029A757976B5584683E63 /* AppModel.swift */; };
 		EA4FDCA294E718871F7C3F36 /* SharedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8D9E9F99129EA1DB1D922F6 /* SharedModels.swift */; };
 		EB2B72C36A7E887841C4365A /* EpilogueWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D0A47D40081B7BC6BAB56F36 /* EpilogueWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -144,6 +145,7 @@
 		73EE7D9A3842847593FEA408 /* MetadataIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataIndexer.swift; sourceTree = "<group>"; };
 		7F5934EE1F46A14CE2D0F580 /* HomeCustomizeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCustomizeView.swift; sourceTree = "<group>"; };
 		84BECB72344F236A57407868 /* EpilogueTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = EpilogueTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		86B07C4551B665FB8D134AFE /* TVTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTheme.swift; sourceTree = "<group>"; };
 		887C919831AB2EB75821E2EE /* MusicComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicComponents.swift; sourceTree = "<group>"; };
 		898DA5E6D746A6602BCCE921 /* SleepTimerLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimerLiveActivity.swift; sourceTree = "<group>"; };
 		8ABD6ABD25855562DB11CECA /* ServerPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerPickerView.swift; sourceTree = "<group>"; };
@@ -368,6 +370,7 @@
 				E5A02F294D68CF68F0F1B7A6 /* Info.plist */,
 				F5E175B1461BBD4901429657 /* TVModel.swift */,
 				6436C31675C357A91CC05070 /* TVPlayer.swift */,
+				86B07C4551B665FB8D134AFE /* TVTheme.swift */,
 				979DB32EF66C3E710736224A /* TVViews.swift */,
 			);
 			path = EpilogueTV;
@@ -573,6 +576,7 @@
 				58CFD6C002AF4540303B5D25 /* StringExtras.swift in Sources */,
 				205E59B9FFD26BA448496F55 /* TVModel.swift in Sources */,
 				9AC2FBEE8E9F95A8629A8794 /* TVPlayer.swift in Sources */,
+				E3BC2440FD57045441EC278B /* TVTheme.swift in Sources */,
 				E2A7439A985694B5EB804C4B /* TVViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
