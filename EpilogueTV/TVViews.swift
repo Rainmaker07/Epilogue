@@ -116,17 +116,28 @@ struct TVMainView: View {
 
     var body: some View {
         @Bindable var player = player
-        TabView {
-            Tab("Audiobooks", systemImage: "books.vertical") { TVBooksTab() }
-            Tab("Music", systemImage: "music.note") { TVMusicTab() }
-            Tab("Settings", systemImage: "gearshape") { TVSettingsTab() }
+        ZStack {
+            TVBackdrop(tint: player.current != nil ? player.tint : TVTheme.defaultTint)
+            TabView {
+                Tab("Home", systemImage: "house") { TVHomeTab() }
+                Tab("Audiobooks", systemImage: "books.vertical") { TVBooksTab() }
+                Tab("Music", systemImage: "music.note") { TVMusicTab() }
+                Tab("Settings", systemImage: "gearshape") { TVSettingsTab() }
+            }
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottom) {
             if let current = player.current, !player.showsNowPlaying {
                 Button { player.showsNowPlaying = true } label: {
-                    Label(current.title, systemImage: player.isPlaying ? "waveform" : "pause.fill")
-                        .lineLimit(1)
+                    HStack(spacing: 18) {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(current.title).font(.headline).lineLimit(1)
+                            Text(current.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .frame(width: 520, alignment: .leading)
                 }
+                .buttonStyle(.glass)
                 .padding(40)
             }
         }
@@ -155,10 +166,13 @@ struct TVCover: View {
 
 struct TVCoverButton: View {
     let item: PlexMetadata
+    var music = false
     @Environment(TVModel.self) private var model
 
     var body: some View {
-        NavigationLink(value: item) {
+        NavigationLink {
+            if music { TVAlbumDetail(album: item) } else { TVBookDetail(book: item) }
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
                 TVCover(url: model.imageURL(item.thumb), title: item.title)
                     .frame(width: 260, height: 260)
@@ -171,6 +185,89 @@ struct TVCoverButton: View {
     }
 }
 
+/// Wide "Continue Listening" card.
+struct TVHeroCard: View {
+    let item: PlexMetadata
+    @Environment(TVModel.self) private var model
+
+    var body: some View {
+        NavigationLink { TVBookDetail(book: item) } label: {
+            ZStack(alignment: .bottomLeading) {
+                TVCover(url: model.imageURL(item.thumb, size: 1024), title: item.title)
+                    .frame(width: 760, height: 430)
+                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("CONTINUE LISTENING").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.7))
+                    Text(item.title).font(.title.weight(.bold)).lineLimit(1)
+                    Text(item.parentTitle ?? "").font(.headline).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                }
+                .padding(30)
+            }
+            .frame(width: 760, height: 430)
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+struct TVHomeTab: View {
+    @Environment(TVModel.self) private var model
+
+    private var recentBooks: [PlexMetadata] {
+        Array(model.books.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }.prefix(15))
+    }
+    private var recentAlbums: [PlexMetadata] {
+        Array(model.musicAlbums.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }.prefix(15))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 44) {
+                    if !model.continueListening.isEmpty {
+                        TVSectionTitle("Continue Listening")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 44) {
+                                ForEach(model.continueListening.prefix(6)) { TVHeroCard(item: $0) }
+                            }
+                            .padding(.horizontal, 60).padding(.vertical, 30)
+                        }
+                    }
+                    if !recentBooks.isEmpty {
+                        TVSectionTitle("Recently Added Audiobooks")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 40) { ForEach(recentBooks) { TVCoverButton(item: $0) } }
+                                .padding(.horizontal, 60).padding(.vertical, 20)
+                        }
+                    }
+                    if !recentAlbums.isEmpty {
+                        TVSectionTitle("Recently Added Music")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 40) { ForEach(recentAlbums) { TVCoverButton(item: $0, music: true) } }
+                                .padding(.horizontal, 60).padding(.vertical, 20)
+                        }
+                    }
+                }
+                .padding(.vertical, 40)
+            }
+            .overlay {
+                if model.books.isEmpty && model.musicAlbums.isEmpty {
+                    if model.isLoading { ProgressView().controlSize(.large) }
+                    else { ContentUnavailableView("Nothing here yet", systemImage: "house", description: Text("Choose your libraries in Settings.")) }
+                }
+            }
+        }
+    }
+}
+
+struct TVSectionTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.title2.weight(.bold)).padding(.horizontal, 60)
+    }
+}
+
 struct TVShelfGrid: View {
     let title: String
     let items: [PlexMetadata]
@@ -179,7 +276,7 @@ struct TVShelfGrid: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
-                ForEach(items) { TVCoverButton(item: $0) }
+                ForEach(items) { TVCoverButton(item: $0, music: true) }
             }
             .padding(60)
         }
@@ -195,7 +292,7 @@ struct TVBooksTab: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 40) {
                     if !model.continueListening.isEmpty {
-                        Text("Continue Listening").font(.title2.weight(.bold)).padding(.horizontal, 60)
+                        TVSectionTitle("Continue Listening")
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 40) {
                                 ForEach(model.continueListening.prefix(15)) { TVCoverButton(item: $0) }
@@ -203,7 +300,7 @@ struct TVBooksTab: View {
                             .padding(.horizontal, 60)
                         }
                     }
-                    Text("All Books").font(.title2.weight(.bold)).padding(.horizontal, 60)
+                    TVSectionTitle("All Books")
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
                         ForEach(model.books) { TVCoverButton(item: $0) }
                     }
@@ -281,6 +378,7 @@ struct TVBookDetail: View {
             }
             .padding(60)
         }
+        .background { TVTitleBackdrop(url: model.imageURL(book.thumb, size: 256)) }
         .task {
             guard let server = model.server else { return }
             tracks = ((try? await server.cachedChildren(book.ratingKey)) ?? [])
@@ -348,6 +446,7 @@ struct TVAlbumDetail: View {
             }
             .padding(60)
         }
+        .background { TVTitleBackdrop(url: model.imageURL(album.thumb, size: 256)) }
         .task {
             guard let server = model.server else { return }
             tracks = ((try? await server.cachedChildren(album.ratingKey)) ?? [])
@@ -373,10 +472,7 @@ struct TVNowPlayingView: View {
 
     var body: some View {
         ZStack {
-            if let artwork = player.artwork {
-                Image(uiImage: artwork).resizable().scaledToFill()
-                    .blur(radius: 80).opacity(0.5).ignoresSafeArea()
-            }
+            TVBackdrop(tint: player.tint)
             HStack(spacing: 80) {
                 Group {
                     if let artwork = player.artwork {
@@ -389,9 +485,10 @@ struct TVNowPlayingView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(player.current?.title ?? "").font(.system(size: 52, weight: .bold, design: .serif)).lineLimit(2)
+                    Text(player.current?.title ?? "").font(.system(size: 56, weight: .bold)).lineLimit(2)
                     Text(player.current?.subtitle ?? "").font(.title2).foregroundStyle(.secondary)
                     ProgressView(value: min(player.position, max(player.duration, 1)), total: max(player.duration, 1))
+                        .tint(TVTheme.cream)
                     HStack {
                         Text(TimeFormat.clock(player.position))
                         Spacer()

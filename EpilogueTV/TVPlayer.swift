@@ -1,6 +1,7 @@
 import AVFoundation
 import MediaPlayer
 import Observation
+import SwiftUI
 import UIKit
 
 /// One song or one part of an audiobook, ready to stream.
@@ -22,6 +23,7 @@ final class TVPlayer {
     private(set) var position: TimeInterval = 0
     private(set) var isPlaying = false
     private(set) var artwork: UIImage?
+    private(set) var tint: Color = TVTheme.defaultTint
     var showsNowPlaying = false
 
     @ObservationIgnored private let player = AVPlayer()
@@ -189,6 +191,7 @@ final class TVPlayer {
             guard let data = try? await PlexHTTP.send(URLRequest(url: url)), let image = UIImage(data: data),
                   !Task.isCancelled else { return }
             self?.artwork = image
+            self?.tint = TVTheme.tint(from: image)
             self?.updateNowPlaying()
         }
     }
