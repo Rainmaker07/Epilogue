@@ -295,6 +295,15 @@ final class PlayerEngine {
 
     private func loadSingleFileChapters(trackID: String) async {
         let token = generation
+        guard let track = tracks.first else { return }
+        let found = await Self.chapters(trackID: trackID, server: server, url: track.url, mime: track.mimeType)
+        guard token == generation, found.count > 1 else { return }
+        chapters = found
+        updateNowPlaying()
+    }
+
+    /// Chapters of a single-file book: Plex's own list, else the marks inside the file.
+    nonisolated static func chapters(trackID: String, server: PlexServer?, url: URL, mime: String?) async -> [Chapter] {
         var found: [Chapter] = []
         if let server, let meta = try? await server.cachedList(
             "/library/metadata/\(trackID)", [("includeChapters", "1")], suffix: "chapters-\(trackID)"
@@ -309,12 +318,9 @@ final class PlayerEngine {
                 ))
             }
         }
-        if found.count < 2, let track = tracks.first {
-            found = await Self.embeddedChapters(url: track.url, mimeType: track.mimeType)
-        }
-        guard token == generation, found.count > 1 else { return }
-        chapters = found
-        updateNowPlaying()
+        if found.count < 2 { found = await MP4Chapters.read(url: url) }
+        if found.count < 2 { found = await embeddedChapters(url: url, mimeType: mime) }
+        return found
     }
 
     nonisolated static func embeddedChapters(url: URL, mimeType: String?) async -> [Chapter] {

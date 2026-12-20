@@ -5,6 +5,7 @@ struct BookDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(PlayerEngine.self) private var player
     @State private var tracks: [PlexMetadata] = []
+    @State private var fileChapters: [Chapter] = []
     @State private var showEditor = false
     @State private var summaryExpanded = false
     @State private var showAllTracks = false
@@ -23,7 +24,8 @@ struct BookDetailView: View {
                 header(book)
                 actions(book)
                 if let summary = book.summary.nonEmpty { about(summary) }
-                if !tracks.isEmpty { trackList(book) }
+                if tracks.count == 1, fileChapters.count > 1 { chapterList(book) }
+                else if !tracks.isEmpty { trackList(book) }
                 details(book)
                 if let notes = book.overlay.notes?.nonEmpty {
                     sectionCard("Notes") { Text(notes).frame(maxWidth: .infinity, alignment: .leading) }
@@ -84,6 +86,48 @@ struct BookDetailView: View {
 
     private func loadTracks(_ book: Book, preferCache: Bool = false) async {
         if let loaded = try? await model.tracks(for: book, preferCache: preferCache) { tracks = loaded }
+        if tracks.count == 1, fileChapters.isEmpty, let track = tracks.first, let part = track.part, let server = model.server {
+            let url = model.downloads.localURL(bookKey: model.key(book.id), trackID: track.ratingKey) ?? server.streamURL(partKey: part.key)
+            let mime = PlayerEngine.mimeType(container: part.container ?? track.media.first?.container, file: part.file)
+            let found = await PlayerEngine.chapters(trackID: track.ratingKey, server: server, url: url, mime: mime)
+            if found.count > 1 { fileChapters = found }
+        }
+    }
+
+    private func chapterList(_ book: Book) -> some View {
+        let shown = showAllTracks ? fileChapters : Array(fileChapters.prefix(8))
+        return sectionCard("Chapters") {
+            VStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, chapter in
+                    Button {
+                        Task { await player.start(book, model: model, from: chapter.start) }
+                    } label: {
+                        HStack {
+                            Text("\(index + 1)")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, alignment: .leading)
+                            Text(chapter.title).lineLimit(1)
+                            Spacer()
+                            Text(TimeFormat.clock(min(chapter.end, tracks.first?.seconds ?? chapter.end) - chapter.start))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if index < shown.count - 1 { Divider() }
+                }
+                if fileChapters.count > 8 {
+                    Button(showAllTracks ? "Show Less" : "Show All \(fileChapters.count)") {
+                        withAnimation(.smooth) { showAllTracks.toggle() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.top, 10)
+                }
+            }
+        }
     }
 
     private var totalDuration: TimeInterval? {
