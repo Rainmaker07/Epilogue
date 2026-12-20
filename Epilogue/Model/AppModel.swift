@@ -22,11 +22,14 @@ final class AppModel {
     private(set) var authors: [Author] = []
     private(set) var isRefreshing = false
     private(set) var isLoadingServers = false
+    private(set) var mode: AppMode = AppMode(rawValue: UserDefaults.standard.string(forKey: "app.mode") ?? "") ?? .audiobooks
 
     let overlays = OverlayStore()
     let progress = ProgressStore()
     let downloads = DownloadManager()
     let stats = StatsStore()
+    let music = MusicLibrary()
+    let lastfm = LastFMClient()
     let bookmarks = BookmarkStore()
     @ObservationIgnored let cloud: CloudSync
 
@@ -53,6 +56,7 @@ final class AppModel {
             return
         }
         server = saved
+        music.server = saved
         libraryID = defaults.string(forKey: "plex.libraryID")
         libraryTitle = defaults.string(forKey: "plex.libraryTitle")
         phase = libraryID == nil ? .choosingLibrary : .ready
@@ -75,6 +79,8 @@ final class AppModel {
         accountToken = nil
         user = nil
         server = nil
+        music.server = nil
+        mode = .audiobooks
         libraryID = nil
         libraryTitle = nil
         books = []
@@ -160,8 +166,14 @@ final class AppModel {
         save(server: updated)
     }
 
+    func setMode(_ newMode: AppMode) {
+        mode = newMode
+        defaults.set(newMode.rawValue, forKey: "app.mode")
+    }
+
     private func save(server: PlexServer) {
         self.server = server
+        music.server = server
         Keychain.set(server.token, for: "plex.serverToken")
         var stored = server
         stored.token = ""

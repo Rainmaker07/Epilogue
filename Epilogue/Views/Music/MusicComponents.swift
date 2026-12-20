@@ -1,0 +1,237 @@
+import SwiftUI
+
+struct AlbumTile: View {
+    let album: PlexMetadata
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CoverView(url: model.imageURL(album.thumb, size: 400), title: album.title)
+                .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(album.parentTitle ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+struct AlbumShelf: View {
+    let title: String
+    let albums: [PlexMetadata]
+
+    var body: some View {
+        if !albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title)
+                    .font(.system(.title2, design: .serif).weight(.bold))
+                    .padding(.horizontal, 20)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(albums, id: \.ratingKey) { album in
+                            NavigationLink(value: MusicRoute.album(album.ratingKey)) {
+                                AlbumTile(album: album).frame(width: 150)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .contentMargins(.horizontal, 20, for: .scrollContent)
+            }
+        }
+    }
+}
+
+struct AlbumGrid: View {
+    let albums: [PlexMetadata]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18)], spacing: 24) {
+            ForEach(albums, id: \.ratingKey) { album in
+                NavigationLink(value: MusicRoute.album(album.ratingKey)) { AlbumTile(album: album) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal)
+    }
+}
+
+struct HeartButton: View {
+    let id: String
+    let rating: Double?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let favourite = model.music.isFavourite(id, base: rating)
+        Button {
+            Task { await model.music.setFavourite(id, !favourite) }
+        } label: {
+            Image(systemName: favourite ? "heart.fill" : "heart")
+                .foregroundStyle(favourite ? Color.pink : Color.primary)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .sensoryFeedback(.selection, trigger: favourite)
+        .accessibilityLabel(favourite ? "Remove from Favourites" : "Add to Favourites")
+    }
+}
+
+struct TrackRow: View {
+    let track: MusicTrack
+    var number: Int?
+    var showArt = false
+    @Environment(AppModel.self) private var model
+    @Environment(MusicEngine.self) private var music
+
+    var body: some View {
+        let isCurrent = music.current?.id == track.id
+        HStack(spacing: 12) {
+            if let number {
+                Text("\(number)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26)
+            }
+            if showArt {
+                CoverView(url: model.imageURL(track.thumb, size: 120), title: "", cornerRadius: 6)
+                    .frame(width: 44, height: 44)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title)
+                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                    .lineLimit(1)
+                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if model.music.isFavourite(track.id, base: track.rating) {
+                Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink)
+            }
+            if model.downloads.localURL(forTrack: track.id) != nil {
+                Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
+            }
+            Text(TimeFormat.clock(track.duration))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .trackMenu(track)
+    }
+}
+
+struct TrackMenu: ViewModifier {
+    let track: MusicTrack
+    @Environment(AppModel.self) private var model
+    @Environment(MusicEngine.self) private var music
+    @State private var showPlaylists = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button { music.playNext([track]) } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
+                Button { music.addToQueue([track]) } label: { Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
+                Button { showPlaylists = true } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
+                let favourite = model.music.isFavourite(track.id, base: track.rating)
+                Button { Task { await model.music.setFavourite(track.id, !favourite) } } label: {
+                    Label(favourite ? "Remove Favourite" : "Favourite", systemImage: favourite ? "heart.slash" : "heart")
+                }
+            }
+            .sheet(isPresented: $showPlaylists) { AddToPlaylistSheet(trackIDs: [track.id]) }
+    }
+}
+
+extension View {
+    func trackMenu(_ track: MusicTrack) -> some View { modifier(TrackMenu(track: track)) }
+}
+
+struct AddToPlaylistSheet: View {
+    let trackIDs: [String]
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var creating = false
+    @State private var newName = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button { creating = true } label: { Label("New Playlist…", systemImage: "plus") }
+                ForEach(model.music.playlists.filter { $0.smart != true }, id: \.ratingKey) { playlist in
+                    Button {
+                        Task {
+                            await model.music.add(trackIDs, toPlaylist: playlist.ratingKey)
+                            dismiss()
+                        }
+                    } label: {
+                        Text(playlist.title)
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            .navigationTitle("Add to Playlist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            .alert("New Playlist", isPresented: $creating) {
+                TextField("Name", text: $newName)
+                Button("Create") {
+                    let name = newName.trimmingCharacters(in: .whitespaces)
+                    newName = ""
+                    guard !name.isEmpty else { return }
+                    Task {
+                        await model.music.createPlaylist(title: name, tracks: trackIDs)
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) { newName = "" }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct MusicDownloadButton: View {
+    let key: String
+    let title: String
+    let load: () async throws -> [PlexMetadata]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            switch model.downloads.state(for: key) {
+            case .downloaded: model.downloads.remove(key)
+            case .downloading: model.downloads.cancel(key)
+            default:
+                guard let server = model.server else { return }
+                Task { await model.downloads.download(key: key, title: title, server: server, loadTracks: load) }
+            }
+        } label: {
+            Group {
+                switch model.downloads.state(for: key) {
+                case .downloaded:
+                    Image(systemName: "checkmark.circle.fill")
+                case .downloading(let progress):
+                    ZStack {
+                        Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 3)
+                        Circle().trim(from: 0, to: progress)
+                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Image(systemName: "stop.fill").font(.system(size: 9))
+                    }
+                    .frame(width: 22, height: 22)
+                case .failed:
+                    Image(systemName: "exclamationmark.arrow.circlepath")
+                case .notDownloaded:
+                    Image(systemName: "arrow.down")
+                }
+            }
+            .font(.title3)
+            .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .accessibilityLabel("Download")
+    }
+}

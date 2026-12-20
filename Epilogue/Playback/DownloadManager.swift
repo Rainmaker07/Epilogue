@@ -52,6 +52,17 @@ final class DownloadManager {
         return .notDownloaded
     }
 
+    /// Finds a downloaded copy of a track in any downloaded album, playlist or book.
+    func localURL(forTrack trackID: String) -> URL? {
+        for entry in entries.values where entry.completed {
+            if let name = entry.files[trackID] {
+                let url = Self.folder.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+            }
+        }
+        return nil
+    }
+
     func localURL(bookKey: String, trackID: String) -> URL? {
         guard let entry = entries[bookKey], entry.completed, let name = entry.files[trackID] else { return nil }
         let url = Self.folder.appendingPathComponent(name)
@@ -59,15 +70,25 @@ final class DownloadManager {
     }
 
     func download(_ book: Book, model: AppModel) async {
-        let key = model.key(book.id)
-        guard active[key] == nil, let server = model.server else { return }
+        guard let server = model.server else { return }
+        await download(key: model.key(book.id), title: book.title, server: server) {
+            try await model.tracks(for: book)
+        }
+    }
+
+    /// Downloads any set of Plex tracks (an audiobook, a music album or a playlist) under `key`.
+    func download(
+        key: String, title: String, server: PlexServer,
+        loadTracks: () async throws -> [PlexMetadata]
+    ) async {
+        guard active[key] == nil else { return }
         failures[key] = nil
         cancelled.remove(key)
         active[key] = 0
         do {
-            let tracks = try await model.tracks(for: book)
+            let tracks = try await loadTracks()
             let totalSeconds = max(1, tracks.reduce(0) { $0 + $1.seconds })
-            var entry = Entry(title: book.title, files: [:], bytes: 0, completed: false)
+            var entry = Entry(title: title, files: [:], bytes: 0, completed: false)
             var doneSeconds: TimeInterval = 0
             for track in tracks {
                 guard let part = track.part, !cancelled.contains(key) else { continue }

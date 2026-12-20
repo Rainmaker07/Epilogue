@@ -5,10 +5,7 @@ enum AppTab: Hashable {
 }
 
 struct MainTabView: View {
-    @Environment(PlayerEngine.self) private var player
     @State private var tab: AppTab = .home
-    @State private var showPlayer = false
-    @Namespace private var playerTransition
 
     var body: some View {
         TabView(selection: $tab) {
@@ -28,15 +25,7 @@ struct MainTabView: View {
                 NavigationStack { SearchView().withRoutes() }
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory {
-            MiniPlayerView { showPlayer = true }
-                .matchedTransitionSource(id: "player", in: playerTransition)
-        }
-        .fullScreenCover(isPresented: $showPlayer) {
-            PlayerView()
-                .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
-        }
+        .playerChrome()
     }
 }
 

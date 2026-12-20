@@ -62,11 +62,11 @@ struct PlexServer: Hashable, Codable, Sendable {
 
     // MARK: Requests
 
-    private func get<T: Decodable>(_ path: String, _ query: [(String, String)] = []) async throws -> T {
+    func get<T: Decodable>(_ path: String, _ query: [(String, String)] = []) async throws -> T {
         try await PlexHTTP.decode(T.self, PlexHTTP.request(url(path, query), token: token))
     }
 
-    private func send(_ method: String, _ path: String, _ query: [(String, String)] = [], body: Data? = nil, contentType: String? = nil) async throws {
+    func send(_ method: String, _ path: String, _ query: [(String, String)] = [], body: Data? = nil, contentType: String? = nil) async throws {
         let request = PlexHTTP.request(url(path, query), method: method, token: token, body: body, contentType: contentType, timeout: 60)
         try await PlexHTTP.send(request)
     }

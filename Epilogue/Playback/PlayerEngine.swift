@@ -44,6 +44,9 @@ final class PlayerEngine {
     private(set) var sleepChapterEnd: TimeInterval?
     private(set) var artwork: UIImage?
     private(set) var coverURL: URL?
+    /// True while the audiobook player owns the lock screen controls (music is the other owner).
+    private(set) var isActive = false
+    @ObservationIgnored var onActivate: (() -> Void)?
 
     private let player = AVPlayer()
     @ObservationIgnored private var server: PlexServer?
@@ -316,7 +319,28 @@ final class PlayerEngine {
         startPlayback()
     }
 
+    func activate() {
+        guard !isActive else { return }
+        isActive = true
+        onActivate?()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+        try? session.setActive(true)
+        let center = MPRemoteCommandCenter.shared()
+        center.skipBackwardCommand.isEnabled = true
+        center.skipForwardCommand.isEnabled = true
+        center.changePlaybackRateCommand.isEnabled = true
+    }
+
+    /// Called when music takes over: pause and hand the lock screen to the other player.
+    func deactivate() {
+        guard isActive else { return }
+        if isPlaying { pause() }
+        isActive = false
+    }
+
     private func startPlayback() {
+        activate()
         player.playImmediately(atRate: rate)
         isPlaying = true
         updateNowPlaying()
@@ -544,6 +568,7 @@ final class PlayerEngine {
     // MARK: - System integration
 
     private func updateNowPlaying() {
+        guard isActive else { return }
         guard let book else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             activities.end()
@@ -581,44 +606,44 @@ final class PlayerEngine {
         refreshRemoteSkipIntervals()
 
         center.playCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.play() }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.play() } }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.pause() }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.pause() } }
             return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.togglePlayPause() }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.togglePlayPause() } }
             return .success
         }
         center.skipBackwardCommand.addTarget { [weak self] event in
             let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
-            MainActor.assumeIsolated { self?.skip(by: -interval) }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.skip(by: -interval) } }
             return .success
         }
         center.skipForwardCommand.addTarget { [weak self] event in
             let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 30
-            MainActor.assumeIsolated { self?.skip(by: interval) }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.skip(by: interval) } }
             return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let time = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
-            MainActor.assumeIsolated { self?.seek(to: time) }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.seek(to: time) } }
             return .success
         }
         center.changePlaybackRateCommand.supportedPlaybackRates = [0.75, 1, 1.25, 1.5, 1.75, 2].map { NSNumber(value: $0) }
         center.changePlaybackRateCommand.addTarget { [weak self] event in
             guard let newRate = (event as? MPChangePlaybackRateCommandEvent)?.playbackRate else { return .commandFailed }
-            MainActor.assumeIsolated { self?.setRate(newRate) }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.setRate(newRate) } }
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.nextChapter() }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.nextChapter() } }
             return .success
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.previousChapter() }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.previousChapter() } }
             return .success
         }
     }
@@ -638,7 +663,7 @@ final class PlayerEngine {
                         self.updateNowPlaying()
                     }
                 case .ended?:
-                    if options?.contains(.shouldResume) == true { self.play() }
+                    if options?.contains(.shouldResume) == true, self.isActive { self.play() }
                 default:
                     break
                 }

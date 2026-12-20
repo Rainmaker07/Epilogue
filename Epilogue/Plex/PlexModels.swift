@@ -16,6 +16,12 @@ extension KeyedDecodingContainer {
         return nil
     }
 
+    func lossyDouble(_ key: Key) -> Double? {
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(String.self, forKey: key) { return Double(value) }
+        return nil
+    }
+
     func lossyBool(_ key: Key) -> Bool? {
         if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value }
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value != 0 }
@@ -46,10 +52,32 @@ struct PlexDirectoryList: Decodable {
 
 struct PlexMetadataList: Decodable {
     let metadata: [PlexMetadata]
-    enum CodingKeys: String, CodingKey { case metadata = "Metadata" }
+    let totalSize: Int?
+    enum CodingKeys: String, CodingKey { case metadata = "Metadata", totalSize }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         metadata = c.array(PlexMetadata.self, .metadata)
+        totalSize = c.lossyInt(.totalSize)
+    }
+}
+
+struct PlexHub: Decodable {
+    let type: String?
+    let metadata: [PlexMetadata]
+    enum CodingKeys: String, CodingKey { case type, metadata = "Metadata" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = c.lossyString(.type)
+        metadata = c.array(PlexMetadata.self, .metadata)
+    }
+}
+
+struct PlexHubList: Decodable {
+    let hubs: [PlexHub]
+    enum CodingKeys: String, CodingKey { case hubs = "Hub" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hubs = c.array(PlexHub.self, .hubs)
     }
 }
 
@@ -73,14 +101,36 @@ struct PlexTag: Decodable, Hashable {
     let tag: String
 }
 
+/// An audio, video or lyrics stream inside a file. Loudness values come from Plex's audio analysis.
+struct PlexStream: Decodable, Hashable {
+    let id: String?
+    let streamType: Int?
+    let key: String?
+    let format: String?
+    let gain: Double?
+    let albumGain: Double?
+
+    enum CodingKeys: String, CodingKey { case id, streamType, key, format, gain, albumGain }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.lossyString(.id)
+        streamType = c.lossyInt(.streamType)
+        key = c.lossyString(.key)
+        format = c.lossyString(.format)
+        gain = c.lossyDouble(.gain)
+        albumGain = c.lossyDouble(.albumGain)
+    }
+}
+
 struct PlexPart: Decodable, Hashable {
     let key: String
     let duration: Int?
     let file: String?
     let size: Int?
     let container: String?
+    let streams: [PlexStream]
 
-    enum CodingKeys: String, CodingKey { case key, duration, file, size, container }
+    enum CodingKeys: String, CodingKey { case key, duration, file, size, container, streams = "Stream" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = c.lossyString(.key) ?? ""
@@ -88,6 +138,7 @@ struct PlexPart: Decodable, Hashable {
         file = c.lossyString(.file)
         size = c.lossyInt(.size)
         container = c.lossyString(.container)
+        streams = c.array(PlexStream.self, .streams)
     }
 }
 
@@ -148,6 +199,13 @@ struct PlexMetadata: Decodable, Identifiable, Hashable {
     let leafCount: Int?
     let viewedLeafCount: Int?
     let librarySectionID: String?
+    let userRating: Double?
+    let grandparentRatingKey: String?
+    let grandparentThumb: String?
+    let parentThumb: String?
+    let playlistItemID: String?
+    let smart: Bool?
+    let composite: String?
     let genres: [PlexTag]
     let collections: [PlexTag]
     let moods: [PlexTag]
@@ -162,6 +220,7 @@ struct PlexMetadata: Decodable, Identifiable, Hashable {
         case grandparentTitle, summary, thumb, art, year, originallyAvailableAt, studio
         case index, parentIndex, duration, viewOffset, viewCount, lastViewedAt, addedAt
         case updatedAt, leafCount, viewedLeafCount, librarySectionID
+        case userRating, grandparentRatingKey, grandparentThumb, parentThumb, playlistItemID, smart, composite
         case genres = "Genre", collections = "Collection", moods = "Mood", styles = "Style"
         case media = "Media", chapters = "Chapter"
     }
@@ -193,6 +252,13 @@ struct PlexMetadata: Decodable, Identifiable, Hashable {
         leafCount = c.lossyInt(.leafCount)
         viewedLeafCount = c.lossyInt(.viewedLeafCount)
         librarySectionID = c.lossyString(.librarySectionID)
+        userRating = c.lossyDouble(.userRating)
+        grandparentRatingKey = c.lossyString(.grandparentRatingKey)
+        grandparentThumb = c.lossyString(.grandparentThumb)
+        parentThumb = c.lossyString(.parentThumb)
+        playlistItemID = c.lossyString(.playlistItemID)
+        smart = c.lossyBool(.smart)
+        composite = c.lossyString(.composite)
         genres = c.array(PlexTag.self, .genres)
         collections = c.array(PlexTag.self, .collections)
         moods = c.array(PlexTag.self, .moods)

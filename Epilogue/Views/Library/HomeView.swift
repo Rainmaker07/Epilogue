@@ -59,6 +59,10 @@ struct HomeView: View {
                 Button { showStats = true } label: { Image(systemName: "chart.bar.xaxis") }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button { model.setMode(.music) } label: { Image(systemName: "music.note") }
+                    .accessibilityLabel("Switch to Music")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
             }
         }

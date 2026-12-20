@@ -9,6 +9,7 @@ struct EpilogueApp: App {
             RootView()
                 .environment(context.model)
                 .environment(context.player)
+                .environment(context.music)
                 .tint(Color.accentColor)
                 .task { context.start() }
                 .onOpenURL { url in Task { await context.open(url) } }
@@ -20,9 +21,19 @@ struct EpilogueApp: App {
 @MainActor
 final class AppContext {
     static let shared = AppContext()
-    let model = AppModel()
-    let player = PlayerEngine()
+    let model: AppModel
+    let player: PlayerEngine
+    let music: MusicEngine
     private var started = false
+
+    private init() {
+        let model = AppModel()
+        self.model = model
+        player = PlayerEngine()
+        music = MusicEngine(model: model)
+        player.onActivate = { [weak music] in music?.deactivate() }
+        music.onActivate = { [weak player] in player?.deactivate() }
+    }
 
     /// Safe to call repeatedly; the work isn't tied to any view's lifetime.
     func start() {
@@ -71,7 +82,7 @@ struct RootView: View {
             case .choosingLibrary:
                 NavigationStack { LibraryPickerView() }
             case .ready:
-                MainTabView()
+                if model.mode == .music { MusicTabView() } else { MainTabView() }
             }
         }
         .animation(.smooth, value: model.phase)

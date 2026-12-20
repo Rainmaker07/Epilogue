@@ -1,0 +1,567 @@
+import AVFoundation
+import MediaPlayer
+import Observation
+import SwiftUI
+import UIKit
+
+/// Plays music from Plex: a reorderable queue, shuffle and repeat, gapless playback (or crossfade),
+/// volume leveling, an optional equalizer, lyrics, and Last.fm / Plex scrobbling.
+@MainActor @Observable
+final class MusicEngine {
+    private(set) var queue: [QueueEntry] = []
+    private(set) var index = 0
+    private(set) var position: TimeInterval = 0
+    private(set) var isPlaying = false
+    private(set) var isBuffering = false
+    private(set) var shuffle: Bool
+    private(set) var repeatMode: RepeatMode
+    private(set) var lyrics: Lyrics?
+    private(set) var artwork: UIImage?
+    /// True while music owns the lock screen controls (the audiobook player is the other owner).
+    private(set) var isActive = false
+    @ObservationIgnored var onActivate: (() -> Void)?
+
+    @ObservationIgnored private let model: AppModel
+    @ObservationIgnored private let players = [AVQueuePlayer(), AVQueuePlayer()]
+    @ObservationIgnored private var active = 0
+    @ObservationIgnored private var currentItem: AVPlayerItem?
+    @ObservationIgnored private var nextItem: AVPlayerItem?
+    @ObservationIgnored private var nextIndex: Int?
+    @ObservationIgnored private var nextOnIdle = false
+    @ObservationIgnored private var original: [QueueEntry] = []
+    @ObservationIgnored private var fading = false
+    @ObservationIgnored private var fadeTarget: (index: Int, item: AVPlayerItem)?
+    @ObservationIgnored private var fadeTimer: Timer?
+    @ObservationIgnored private var tickTimer: Timer?
+    @ObservationIgnored private var listened: TimeInterval = 0
+    @ObservationIgnored private var startedAt = Date()
+    @ObservationIgnored private var generation = 0
+
+    static var crossfadeSeconds: Double { UserDefaults.standard.double(forKey: "music.crossfade") }
+    static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "music.leveling") as? Bool ?? true }
+
+    init(model: AppModel) {
+        self.model = model
+        shuffle = UserDefaults.standard.bool(forKey: "music.shuffle")
+        repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "music.repeat") ?? "") ?? .off
+        configureRemoteCommands()
+        observeNotifications()
+        tickTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    // MARK: - Derived state
+
+    private var player: AVQueuePlayer { players[active] }
+    private var idle: AVQueuePlayer { players[1 - active] }
+    var current: MusicTrack? { queue.indices.contains(index) ? queue[index].track : nil }
+    var duration: TimeInterval { current?.duration ?? 0 }
+    var upNext: [QueueEntry] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
+    var history: [QueueEntry] { index > 0 ? Array(queue[..<index]) : [] }
+
+    // MARK: - Starting playback
+
+    /// Replaces the queue. With shuffle on, the chosen song plays first and the rest is shuffled.
+    func play(_ tracks: [MusicTrack], startAt: Int = 0, shuffled: Bool? = nil) {
+        guard tracks.indices.contains(startAt) else { return }
+        if let shuffled { setShuffle(shuffled, reorder: false) }
+        var entries = tracks.map { QueueEntry(track: $0) }
+        original = entries
+        var start = startAt
+        if shuffle {
+            let first = entries.remove(at: start)
+            entries.shuffle()
+            entries.insert(first, at: 0)
+            start = 0
+        }
+        queue = entries
+        load(at: start, autoplay: true)
+    }
+
+    func playNext(_ tracks: [MusicTrack]) {
+        guard !tracks.isEmpty else { return }
+        if queue.isEmpty { play(tracks); return }
+        let entries = tracks.map { QueueEntry(track: $0) }
+        queue.insert(contentsOf: entries, at: index + 1)
+        original.append(contentsOf: entries)
+        prepareNext()
+    }
+
+    func addToQueue(_ tracks: [MusicTrack]) {
+        guard !tracks.isEmpty else { return }
+        if queue.isEmpty { play(tracks); return }
+        let entries = tracks.map { QueueEntry(track: $0) }
+        queue.append(contentsOf: entries)
+        original.append(contentsOf: entries)
+        prepareNext()
+    }
+
+    func removeUpNext(at offsets: IndexSet) {
+        let removed = offsets.map { index + 1 + $0 }.sorted(by: >)
+        for position in removed where queue.indices.contains(position) {
+            let id = queue[position].id
+            queue.remove(at: position)
+            original.removeAll { $0.id == id }
+        }
+        prepareNext()
+    }
+
+    func moveUpNext(from source: IndexSet, to destination: Int) {
+        var upcoming = upNext
+        upcoming.move(fromOffsets: source, toOffset: destination)
+        queue = Array(queue[...index]) + upcoming
+        prepareNext()
+    }
+
+    func clearUpNext() {
+        guard !queue.isEmpty else { return }
+        queue = Array(queue[...min(index, max(0, queue.count - 1))])
+        original = queue
+        prepareNext()
+    }
+
+    func jump(to queueIndex: Int) {
+        guard queue.indices.contains(queueIndex) else { return }
+        load(at: queueIndex, autoplay: true)
+    }
+
+    func stop() {
+        finishCurrentTrack()
+        cancelFade()
+        generation += 1
+        players.forEach { $0.pause(); $0.removeAllItems() }
+        queue = []
+        original = []
+        currentItem = nil
+        nextItem = nil
+        isPlaying = false
+        position = 0
+        lyrics = nil
+        artwork = nil
+        if isActive { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
+    }
+
+    // MARK: - Transport
+
+    func play() {
+        guard current != nil else { return }
+        activate()
+        player.play()
+        if fading { idle.play() }
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    func pause() {
+        settleFade()
+        players.forEach { $0.pause() }
+        isPlaying = false
+        updateNowPlaying()
+    }
+
+    func togglePlayPause() { isPlaying ? pause() : play() }
+
+    func next() {
+        guard !queue.isEmpty else { return }
+        if index + 1 < queue.count {
+            load(at: index + 1, autoplay: true)
+        } else if repeatMode == .all {
+            load(at: 0, autoplay: true)
+        } else {
+            load(at: index, autoplay: false)
+        }
+    }
+
+    func previous() {
+        if position > 3 || index == 0 {
+            seek(to: 0)
+        } else {
+            load(at: index - 1, autoplay: true)
+        }
+    }
+
+    func seek(to time: TimeInterval) {
+        settleFade()
+        let target = min(max(0, time), max(0, duration - 0.3))
+        position = target
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        updateNowPlaying()
+    }
+
+    /// Re-prepares the next song after a playback setting (such as crossfade) changes.
+    func settingsChanged() { prepareNext() }
+
+    func toggleShuffle() { setShuffle(!shuffle, reorder: true) }
+
+    func cycleRepeat() {
+        repeatMode = repeatMode.next
+        UserDefaults.standard.set(repeatMode.rawValue, forKey: "music.repeat")
+        prepareNext()
+    }
+
+    private func setShuffle(_ value: Bool, reorder: Bool) {
+        guard value != shuffle else { return }
+        shuffle = value
+        UserDefaults.standard.set(value, forKey: "music.shuffle")
+        guard reorder, let currentEntry = queue.indices.contains(index) ? queue[index] : nil else { return }
+        if value {
+            original = queue
+            var rest = Array(queue[(index + 1)...])
+            rest.shuffle()
+            queue = Array(queue[...index]) + rest
+        } else {
+            let known = Set(queue.map(\.id))
+            let restored = original.filter { known.contains($0.id) }
+            queue = restored
+            index = restored.firstIndex { $0.id == currentEntry.id } ?? 0
+        }
+        prepareNext()
+    }
+
+    // MARK: - Loading and gapless / crossfade
+
+    private func load(at newIndex: Int, autoplay: Bool) {
+        guard queue.indices.contains(newIndex) else { return }
+        finishCurrentTrack()
+        cancelFade()
+        generation += 1
+        players.forEach { $0.pause(); $0.removeAllItems() }
+        index = newIndex
+        nextItem = nil
+        nextIndex = nil
+        guard let track = current, let item = makeItem(for: track) else {
+            model.errorMessage = "Couldn't play this song. Check your Plex connection."
+            isPlaying = false
+            return
+        }
+        currentItem = item
+        player.volume = volume(for: track)
+        player.insert(item, after: nil)
+        position = 0
+        listened = 0
+        startedAt = Date()
+        prepareNext()
+        activate()
+        if autoplay { player.play() }
+        isPlaying = autoplay
+        trackDidStart(track)
+    }
+
+    private func makeItem(for track: MusicTrack) -> AVPlayerItem? {
+        let url: URL
+        if let local = model.downloads.localURL(forTrack: track.id) {
+            url = local
+        } else if let key = track.partKey, let server = model.server {
+            url = server.streamURL(partKey: key)
+        } else {
+            return nil
+        }
+        var options: [String: Any] = [:]
+        if let mime = PlayerEngine.mimeType(container: track.container, file: track.file) {
+            options[AVURLAssetOverrideMIMETypeKey] = mime
+        }
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
+        if EQSettings.shared.enabled {
+            Task { await EQTap.attach(to: item) }
+        }
+        return item
+    }
+
+    private func computeNextIndex() -> Int? {
+        guard !queue.isEmpty else { return nil }
+        if repeatMode == .one { return index }
+        if index + 1 < queue.count { return index + 1 }
+        return repeatMode == .all ? 0 : nil
+    }
+
+    /// Queues the following song so it starts without a gap (or waits on the second player for a crossfade).
+    private func prepareNext() {
+        if let nextItem, player.items().contains(nextItem) { player.remove(nextItem) }
+        idle.pause()
+        idle.removeAllItems()
+        nextItem = nil
+        nextIndex = nil
+        nextOnIdle = false
+        guard !fading, let candidate = computeNextIndex(), let item = makeItem(for: queue[candidate].track) else { return }
+        nextIndex = candidate
+        nextItem = item
+        if Self.crossfadeSeconds > 0 {
+            nextOnIdle = true
+            idle.volume = 0
+            idle.insert(item, after: nil)
+        } else {
+            player.insert(item, after: currentItem)
+        }
+    }
+
+    private func didAdvance(to newIndex: Int, item: AVPlayerItem) {
+        finishCurrentTrack()
+        index = newIndex
+        currentItem = item
+        nextItem = nil
+        nextIndex = nil
+        position = 0
+        listened = 0
+        startedAt = Date()
+        if let track = current { player.volume = volume(for: track) }
+        prepareNext()
+        if let track = current { trackDidStart(track) }
+    }
+
+    private func beginCrossfade(length: TimeInterval) {
+        guard !fading, let target = nextIndex, let item = nextItem else { return }
+        fading = true
+        fadeTarget = (target, item)
+        let outgoing = players[active]
+        let incoming = players[1 - active]
+        let outgoingVolume = outgoing.volume
+        let incomingVolume = volume(for: queue[target].track)
+        incoming.volume = length > 0.05 ? 0 : incomingVolume
+        incoming.play()
+        guard length > 0.05 else { finishFade(); return }
+        let started = Date()
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                let t = min(1, Date().timeIntervalSince(started) / length)
+                outgoing.volume = outgoingVolume * Float(cos(t * .pi / 2))
+                incoming.volume = incomingVolume * Float(sin(t * .pi / 2))
+                if t >= 1 {
+                    timer.invalidate()
+                    self?.finishFade()
+                }
+            }
+        }
+    }
+
+    private func finishFade() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        guard fading, let target = fadeTarget else { fading = false; return }
+        let old = players[active]
+        old.pause()
+        old.removeAllItems()
+        old.volume = 1
+        active = 1 - active
+        fading = false
+        fadeTarget = nil
+        didAdvance(to: target.index, item: target.item)
+    }
+
+    /// Completes a crossfade in progress immediately (used before pausing or seeking).
+    private func settleFade() {
+        if fading { finishFade() }
+    }
+
+    private func cancelFade() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        fading = false
+        fadeTarget = nil
+        players.forEach { $0.volume = 1 }
+    }
+
+    private func itemDidEnd(_ item: AVPlayerItem) {
+        guard item === currentItem else { return }
+        if let target = nextIndex, let following = nextItem {
+            if player.items().contains(following) {
+                didAdvance(to: target, item: following)     // gapless: the queue already moved on
+            } else {
+                beginCrossfade(length: 0)                   // crossfade never started (for example after a seek)
+            }
+        } else {
+            // End of the queue: get ready to play from the top.
+            isPlaying = false
+            finishCurrentTrack()
+            load(at: 0, autoplay: false)
+        }
+    }
+
+    private func itemDidFail(_ item: AVPlayerItem) {
+        guard item === currentItem else { return }
+        model.errorMessage = "“\(current?.title ?? "This song")” can't be played (unsupported format or connection problem)."
+        next()
+    }
+
+    // MARK: - Periodic work
+
+    private func tick() {
+        guard current != nil else { return }
+        let time = player.currentTime().seconds
+        if time.isFinite { position = time }
+        isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate && isPlaying
+        guard isPlaying else { return }
+        listened += 0.5
+        let fade = min(Self.crossfadeSeconds, duration / 3)
+        if fade > 0, !fading, nextOnIdle, nextItem != nil, duration > 0, duration - position <= fade, position > 1 {
+            beginCrossfade(length: fade)
+        }
+    }
+
+    // MARK: - Volume leveling
+
+    private func volume(for track: MusicTrack) -> Float {
+        guard Self.levelingEnabled, let gain = track.gain, gain.isFinite else { return 1 }
+        return Float(min(1, pow(10, gain / 20)))
+    }
+
+    // MARK: - Scrobbling
+
+    private func finishCurrentTrack() {
+        guard let track = current, track.duration > 30 else { return }
+        if listened >= min(track.duration / 2, 240) {
+            model.lastfm.scrobble(track, startedAt: startedAt)
+        }
+        if listened >= track.duration * 0.9, let server = model.server {
+            let id = track.id
+            Task { try? await server.scrobble(id) }
+        }
+    }
+
+    private func trackDidStart(_ track: MusicTrack) {
+        model.lastfm.nowPlaying(track)
+        updateNowPlaying()
+        loadArtwork(for: track)
+        loadLyrics(for: track)
+    }
+
+    // MARK: - Artwork and lyrics
+
+    private func loadArtwork(for track: MusicTrack) {
+        artwork = nil
+        guard let url = model.imageURL(track.thumb, size: 1024) else { return }
+        let id = track.id
+        Task {
+            let image = await ImagePipeline.shared.image(for: url)
+            guard self.current?.id == id else { return }
+            self.artwork = image
+            self.updateNowPlaying()
+        }
+    }
+
+    private func loadLyrics(for track: MusicTrack) {
+        lyrics = nil
+        let id = track.id
+        let item = currentItem
+        Task {
+            var parsed: Lyrics?
+            if let server = self.model.server {
+                var key = track.lyricsKey
+                if key == nil, let full = try? await server.metadata(id) {
+                    key = full.part?.streams.first { $0.streamType == 4 }?.key
+                }
+                if let key, let text = try? await server.lyricsText(streamKey: key) { parsed = Lyrics.parse(text) }
+            }
+            if parsed == nil, let item, let text = try? await item.asset.load(.lyrics) {
+                parsed = Lyrics.parse(text)
+            }
+            guard self.current?.id == id else { return }
+            self.lyrics = parsed
+        }
+    }
+
+    // MARK: - System integration
+
+    func activate() {
+        guard !isActive else { return }
+        isActive = true
+        onActivate?()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, policy: .default)
+        try? session.setActive(true)
+        let center = MPRemoteCommandCenter.shared()
+        center.skipBackwardCommand.isEnabled = false
+        center.skipForwardCommand.isEnabled = false
+        center.changePlaybackRateCommand.isEnabled = false
+    }
+
+    /// Called when an audiobook takes over.
+    func deactivate() {
+        guard isActive else { return }
+        if isPlaying { pause() }
+        isActive = false
+    }
+
+    private func updateNowPlaying() {
+        guard isActive, let track = current else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyAlbumTitle: track.album,
+            MPMediaItemPropertyPlaybackDuration: track.duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
+        ]
+        if let image = artwork {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func configureRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isActive == true { self?.play() } }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isActive == true { self?.pause() } }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isActive == true { self?.togglePlayPause() } }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isActive == true { self?.next() } }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isActive == true { self?.previous() } }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let time = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
+            MainActor.assumeIsolated { if self?.isActive == true { self?.seek(to: time) } }
+            return .success
+        }
+    }
+
+    private func observeNotifications() {
+        let center = NotificationCenter.default
+        _ = center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let item = note.object as? AVPlayerItem else { return }
+            MainActor.assumeIsolated { self?.itemDidEnd(item) }
+        }
+        _ = center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let item = note.object as? AVPlayerItem else { return }
+            MainActor.assumeIsolated { self?.itemDidFail(item) }
+        }
+        _ = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:))
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                switch type {
+                case .began?:
+                    if self.isPlaying { self.pause() }
+                case .ended?:
+                    if options?.contains(.shouldResume) == true { self.play() }
+                default:
+                    break
+                }
+            }
+        }
+        _ = center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            guard reason == .oldDeviceUnavailable else { return }
+            MainActor.assumeIsolated {
+                if self?.isActive == true, self?.isPlaying == true { self?.pause() }
+            }
+        }
+    }
+}
