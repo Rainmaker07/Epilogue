@@ -75,8 +75,8 @@ struct MusicPlayerView: View {
                     Text(track.artist).font(.title3).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 }
                 Spacer()
-                HeartButton(id: track.id, rating: track.rating)
-                    .font(.system(size: 30))
+                HeartButton(id: track.id, rating: track.rating, plusStyle: true)
+                    .font(.system(size: 32))
                     .foregroundStyle(.white)
             }
             scrubber(track).padding(.top, 18)
