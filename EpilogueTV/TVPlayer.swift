@@ -51,7 +51,15 @@ final class TVPlayer {
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2]
     static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "tv.leveling") as? Bool ?? true }
 
-    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var player = AVPlayer()
+    @ObservationIgnored private var idle = AVPlayer()
+    @ObservationIgnored private var fadeTimer: Timer?
+    @ObservationIgnored private var fadeOutgoing: AVPlayer?
+    @ObservationIgnored private var fadeStart = Date()
+    @ObservationIgnored private var fadeLength: Double = 1
+    @ObservationIgnored private var fadeTarget: Float = 1
+    @ObservationIgnored private var fadeStartVolume: Float = 1
+    static var crossfadeSeconds: Double { UserDefaults.standard.double(forKey: "tv.crossfade") }
     @ObservationIgnored private var server: PlexServer?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastReport = Date.distantPast
@@ -137,6 +145,8 @@ final class TVPlayer {
 
     func stop() {
         report("stopped")
+        finishFade()
+        idle.pause()
         player.pause()
         player.replaceCurrentItem(with: nil)
         items = []
@@ -151,7 +161,7 @@ final class TVPlayer {
         try? AVAudioSession.sharedInstance().setActive(true)
     }
 
-    private func load(_ newIndex: Int, offset: TimeInterval) {
+    private func load(_ newIndex: Int, offset: TimeInterval, fade: Double = 0) {
         if current != nil { report("stopped") }
         prepareSession()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -163,15 +173,26 @@ final class TVPlayer {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.itemEnded() }
         }
+        var outgoing: AVPlayer?
+        if fade > 0, player.currentItem != nil {
+            finishFade()
+            outgoing = player
+            swap(&player, &idle)        // the other player becomes the active one
+        } else {
+            finishFade()
+        }
         player.replaceCurrentItem(with: playerItem)
+        if !item.isBook, EQSettings.shared.enabled { Task { await EQTap.attach(to: playerItem) } }
         position = offset
         if offset > 1 {
             player.seek(to: CMTime(seconds: offset, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
         }
-        player.volume = item.isBook || !Self.levelingEnabled ? 1 : Float(min(1, pow(10, (item.gain ?? 0) / 20)))
+        let targetVolume: Float = item.isBook || !Self.levelingEnabled ? 1 : Float(min(1, pow(10, (item.gain ?? 0) / 20)))
+        player.volume = outgoing == nil ? targetVolume : 0
         player.defaultRate = rate
         player.play()
         player.rate = rate
+        if let outgoing { startFade(outgoing: outgoing, target: targetVolume, length: fade) }
         isPlaying = true
         loadArtwork(item)
         loadLyrics(item)
@@ -217,6 +238,8 @@ final class TVPlayer {
     }
 
     func pause() {
+        finishFade()
+        idle.pause()
         player.pause()
         isPlaying = false
         updateNowPlaying()
@@ -228,6 +251,7 @@ final class TVPlayer {
     func skip(by seconds: TimeInterval) { seek(to: position + seconds) }
 
     func seek(to time: TimeInterval) {
+        finishFade()
         let target = min(max(0, time), max(0, duration - 0.5))
         position = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -258,11 +282,52 @@ final class TVPlayer {
         if time.isFinite { position = time }
         if isPlaying, Date().timeIntervalSince(lastReport) > 10 { report("playing") }
         if isPlaying { TVStats.shared.add(0.5 * Double(rate)) }
+        let fadeSeconds = Self.crossfadeSeconds
+        if fadeSeconds > 0, isPlaying, fadeOutgoing == nil, let item = current, !item.isBook, repeatMode != .one, duration > 0 {
+            let following = index + 1 < items.count ? index + 1 : (repeatMode == .all ? 0 : nil)
+            let length = min(fadeSeconds, duration / 3)
+            if let following, position > 1, duration - position <= length { load(following, offset: 0, fade: length) }
+        }
         if let deadline = sleepDeadline, Date() >= deadline { pause(); clearSleep() }
         if sleepAtEnd, isPlaying {
             let end = min(currentChapter?.end ?? duration, duration)
             if position >= end - 0.6 { pause(); clearSleep() }
         }
+    }
+
+    // MARK: Crossfade
+
+    private func startFade(outgoing: AVPlayer, target: Float, length: Double) {
+        fadeOutgoing = outgoing
+        fadeTarget = target
+        fadeLength = max(0.5, length)
+        fadeStart = Date()
+        fadeStartVolume = outgoing.volume
+        fadeTimer?.invalidate()
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fadeStep() }
+        }
+    }
+
+    private func fadeStep() {
+        guard let outgoing = fadeOutgoing else { finishFade(); return }
+        let t = min(1, Date().timeIntervalSince(fadeStart) / fadeLength)
+        player.volume = fadeTarget * Float(t)
+        outgoing.volume = fadeStartVolume * Float(1 - t)
+        if t >= 1 { finishFade() }
+    }
+
+    private func finishFade() {
+        guard fadeOutgoing != nil || fadeTimer != nil else { return }
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        if let outgoing = fadeOutgoing {
+            outgoing.pause()
+            outgoing.replaceCurrentItem(with: nil)
+            outgoing.volume = 1
+        }
+        fadeOutgoing = nil
+        player.volume = fadeTarget
     }
 
     // MARK: Queue, shuffle, repeat

@@ -507,6 +507,7 @@ struct TVSettingsTab: View {
     @Environment(TVModel.self) private var model
     @Environment(TVPlayer.self) private var player
     @AppStorage("tv.leveling") private var leveling = true
+    @AppStorage("tv.crossfade") private var crossfade = 0.0
 
     var body: some View {
         NavigationStack {
@@ -522,6 +523,11 @@ struct TVSettingsTab: View {
                 }
                 Section("Music") {
                     Toggle("Volume leveling", isOn: $leveling)
+                    Picker("Crossfade", selection: $crossfade) {
+                        Text("Off").tag(0.0)
+                        ForEach([3.0, 5.0, 8.0, 12.0], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                    }
+                    NavigationLink("Equalizer") { TVEqualizerView() }
                 }
                 Section {
                     Button("Sign Out", role: .destructive) {
@@ -534,5 +540,40 @@ struct TVSettingsTab: View {
             }
             .navigationTitle("Settings")
         }
+    }
+}
+
+// MARK: - Equalizer
+
+struct TVEqualizerView: View {
+    @State private var eq = EQSettings.shared
+
+    private func label(_ f: Float) -> String { f >= 1000 ? "\(Int(f / 1000)) kHz" : "\(Int(f)) Hz" }
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Equalizer", isOn: Binding(get: { eq.enabled }, set: { eq.setEnabled($0) }))
+                Menu("Presets") {
+                    ForEach(EQSettings.presets, id: \.name) { preset in
+                        Button(preset.name) { eq.apply(preset.gains) }
+                    }
+                }
+            } footer: {
+                Text("The equalizer applies to songs that start after you change it.")
+            }
+            Section("Bands") {
+                ForEach(0..<10, id: \.self) { band in
+                    HStack(spacing: 24) {
+                        Text(label(EQParams.frequencies[band]))
+                        Spacer()
+                        Button { eq.setGain(band, max(-12, eq.gains[band] - 0.5)) } label: { Image(systemName: "minus") }
+                        Text(String(format: "%+.1f dB", eq.gains[band])).monospacedDigit().frame(width: 150)
+                        Button { eq.setGain(band, min(12, eq.gains[band] + 0.5)) } label: { Image(systemName: "plus") }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Equalizer")
     }
 }

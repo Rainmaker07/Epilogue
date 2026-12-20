@@ -105,6 +105,7 @@ targets:
           - PlexStreamLoader.swift
           - MP4Chapters.swift
           - Chapter.swift
+          - MusicEQ.swift
       - path: Epilogue/Model
         includes:
           - NetworkMonitor.swift

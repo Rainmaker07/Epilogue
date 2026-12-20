@@ -17,8 +17,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-- Equalizer for music (needs an AVAudioEngine pipeline; tvOS has volume leveling only).
-- True crossfade between songs (needs a second player; tvOS plays gapless-less single AVPlayer).
+None currently.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
