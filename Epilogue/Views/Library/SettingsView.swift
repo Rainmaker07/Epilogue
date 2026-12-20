@@ -90,6 +90,13 @@ struct SettingsView: View {
                 .task { imageBytes = await ImagePipeline.shared.byteCount() }
 
                 Section {
+                    NavigationLink {
+                        DownloadsList()
+                    } label: {
+                        LabeledContent("Downloads", value: model.downloads.active.isEmpty
+                            ? "\(model.downloads.entries.count) saved"
+                            : "Downloading…")
+                    }
                     Toggle("Download over cellular", isOn: $downloadOnCellular)
                     LabeledContent("Storage used", value: ByteCountFormatter.string(fromByteCount: model.downloads.totalBytes, countStyle: .file))
                     Button("Remove All Downloads", role: .destructive) { confirmClearDownloads = true }

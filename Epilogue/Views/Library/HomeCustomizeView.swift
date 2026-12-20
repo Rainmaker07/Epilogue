@@ -41,14 +41,23 @@ struct HomeCustomizeView: View {
 
 /// Everything saved for offline listening, with storage used.
 struct DownloadsView: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            DownloadsList()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+struct DownloadsList: View {
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let downloads = model.downloads
         let keys = downloads.entries.keys.sorted { (downloads.entries[$0]?.title ?? "") < (downloads.entries[$1]?.title ?? "") }
-        NavigationStack {
-            List {
+        List {
                 if !downloads.active.isEmpty {
                     Section("Downloading") {
                         ForEach(downloads.active.keys.sorted(), id: \.self) { key in
@@ -86,7 +95,5 @@ struct DownloadsView: View {
             }
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
     }
 }

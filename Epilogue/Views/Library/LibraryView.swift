@@ -67,7 +67,6 @@ struct LibraryView: View {
     @AppStorage("library.chip") private var chip: LibraryChip = .all
     @AppStorage("library.layout") private var layout: LibraryLayout = .list
     @State private var genre: String?
-    @State private var showDownloads = false
     @State private var showSettings = false
 
     var body: some View {
@@ -113,14 +112,13 @@ struct LibraryView: View {
         }
         .navigationTitle("Books")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { ModePill(mode: .audiobooks) { showSettings = true } }
+            ToolbarItem(placement: .topBarLeading) { ModePill(mode: .audiobooks) }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showDownloads = true } label: { Image(systemName: "tray.and.arrow.down") }
-                    .accessibilityLabel("Downloads")
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Settings")
             }
             ToolbarItem(placement: .topBarTrailing) { sortMenu }
         }
-        .sheet(isPresented: $showDownloads) { DownloadsView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .refreshable { await model.refresh() }
         .overlay {

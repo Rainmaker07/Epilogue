@@ -4,7 +4,6 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var showCustomize = false
-    @State private var showDownloads = false
     @State private var showSettings = false
     @State private var showStats = false
     @State private var query = ""
@@ -22,11 +21,11 @@ struct HomeView: View {
         .navigationTitle("Home")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                ModePill(mode: .audiobooks) { showSettings = true }
+                ModePill(mode: .audiobooks)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showDownloads = true } label: { Image(systemName: "tray.and.arrow.down") }
-                    .accessibilityLabel("Downloads")
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Settings")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showCustomize = true } label: { Image(systemName: "slider.horizontal.3") }
@@ -37,7 +36,6 @@ struct HomeView: View {
         .overlay { if !query.trimmingCharacters(in: .whitespaces).isEmpty { HomeSearchResults(query: query) } }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showCustomize) { HomeCustomizeView() }
-        .sheet(isPresented: $showDownloads) { DownloadsView() }
         .sheet(isPresented: $showStats) {
             NavigationStack {
                 StatsView()
