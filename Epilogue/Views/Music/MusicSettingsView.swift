@@ -7,6 +7,7 @@ struct MusicSettingsView: View {
     @AppStorage("music.crossfade") private var crossfade: Double = 0
     @AppStorage("music.leveling") private var leveling = true
     @AppStorage("music.downloadQuality") private var downloadQuality = 0
+    @AppStorage(PlexStreamLoader.settingKey) private var proxyStreaming = false
     @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
     @State private var changingLibrary = false
 
@@ -28,6 +29,7 @@ struct MusicSettingsView: View {
                         Slider(value: $crossfade, in: 0...12, step: 1)
                     }
                     Toggle("Volume leveling", isOn: $leveling)
+                    Toggle("Stream through app connection", isOn: $proxyStreaming)
                     NavigationLink {
                         EqualizerView()
                     } label: {
@@ -36,7 +38,7 @@ struct MusicSettingsView: View {
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("With crossfade off, songs play gaplessly. Volume leveling evens out loudness using Plex's loudness analysis, so quiet and loud albums sound alike. Music always streams the original file, with no conversion.")
+                    Text("With crossfade off, songs play gaplessly. Volume leveling evens out loudness using Plex's loudness analysis, so quiet and loud albums sound alike. Music always streams the original file, with no conversion. Turn on \"Stream through app connection\" if songs won't start, for example on a VPN (it applies to audiobooks too; restart the song after changing it).")
                 }
 
                 Section {
