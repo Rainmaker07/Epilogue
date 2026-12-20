@@ -72,6 +72,7 @@ struct LibraryView: View {
 
     var body: some View {
         let books = visibleBooks
+        let letterGroups = sort.groupsByLetter && layout == .list ? groups(books) : []
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
@@ -86,7 +87,7 @@ struct LibraryView: View {
                     if layout == .grid {
                         BookGrid(books: books).padding(.vertical)
                     } else if sort.groupsByLetter {
-                        ForEach(groups(books), id: \.letter) { group in
+                        ForEach(letterGroups, id: \.letter) { group in
                             Text(group.letter)
                                 .font(.system(.title2, design: .serif).weight(.semibold))
                                 .foregroundStyle(.secondary)
@@ -107,7 +108,7 @@ struct LibraryView: View {
                 }
             }
             .overlay(alignment: .trailing) {
-                if layout == .list, sort.groupsByLetter { letterIndex(groups(books).map(\.letter), proxy: proxy) }
+                if !letterGroups.isEmpty { letterIndex(letterGroups.map(\.letter), proxy: proxy) }
             }
         }
         .navigationTitle("Books")

@@ -51,7 +51,9 @@ actor ImagePipeline {
 
     private func load(_ url: URL) async -> UIImage? {
         let key = identity(url)
-        if diskEnabled, let key, let image = readDisk(key.id, key.width) { return image }
+        if diskEnabled, let key, let image = readDisk(key.id, key.width) {
+            return await image.byPreparingForDisplay() ?? image
+        }
         if NetworkMonitor.isOnlineNow {
             if let data = try? await PlexHTTP.send(URLRequest(url: url)), let image = UIImage(data: data) {
                 if diskEnabled, let key { writeDisk(data, key.id, key.width) }
@@ -61,7 +63,7 @@ actor ImagePipeline {
         // Offline or failed: any size of the same picture is better than none.
         if diskEnabled, let key {
             for width in Self.buckets where width != key.width {
-                if let image = readDisk(key.id, width) { return image }
+                if let image = readDisk(key.id, width) { return await image.byPreparingForDisplay() ?? image }
             }
         }
         return nil

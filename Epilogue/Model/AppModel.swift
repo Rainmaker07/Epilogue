@@ -68,7 +68,7 @@ final class AppModel {
             loadCachedLibrary()
             Task { await loadPlaylistGroups(preferCache: true) }
         }
-        music.loadCached()
+        await music.loadCached()
         if isOnline { await reconnectIfNeeded() }
         if phase == .ready { await refresh() } else { await loadSections() }
     }
@@ -221,13 +221,17 @@ final class AppModel {
         updateWidgets()
     }
 
-    func refresh() async {
+    @ObservationIgnored private var lastRefresh = Date.distantPast
+
+    func refresh(force: Bool = true) async {
         guard let server, let libraryID else { return }
+        if !force, Date().timeIntervalSince(lastRefresh) < 120 { return }
         if !isOnline {
             loadCachedLibrary()
             return
         }
         isRefreshing = true
+        lastRefresh = Date()
         defer { isRefreshing = false }
         do {
             async let albumRequest = server.cachedLibraryItems(section: libraryID, type: .album)

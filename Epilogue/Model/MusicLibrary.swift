@@ -61,14 +61,18 @@ final class MusicLibrary {
     var isOnline: Bool { NetworkMonitor.shared.isOnline }
 
     /// Shows the saved copy of the music library right away, with no network needed.
-    func loadCached() {
+    func loadCached() async {
         guard let server, let sectionID, albums.isEmpty else { return }
-        if let cachedAlbums = server.cachedItems("\(sectionID)-type\(PlexServer.MetadataType.album.rawValue)"),
-           let cachedArtists = server.cachedItems("\(sectionID)-type\(PlexServer.MetadataType.artist.rawValue)") {
+        async let cachedAlbumList = server.cachedItemsAsync("\(sectionID)-type\(PlexServer.MetadataType.album.rawValue)")
+        async let cachedArtistList = server.cachedItemsAsync("\(sectionID)-type\(PlexServer.MetadataType.artist.rawValue)")
+        async let cachedTrackList = server.cachedItemsAsync("\(sectionID)-type\(PlexServer.MetadataType.track.rawValue)")
+        let (cachedAlbumsResult, cachedArtistsResult, cachedTracksResult) = await (cachedAlbumList, cachedArtistList, cachedTrackList)
+        guard albums.isEmpty else { return }
+        if let cachedAlbums = cachedAlbumsResult, let cachedArtists = cachedArtistsResult {
             albums = cachedAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             artists = cachedArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
         }
-        if let cachedTracks = server.cachedItems("\(sectionID)-type\(PlexServer.MetadataType.track.rawValue)") {
+        if let cachedTracks = cachedTracksResult {
             tracks = cachedTracks.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             tracksLoaded = true
         }
@@ -79,7 +83,7 @@ final class MusicLibrary {
 
     func loadIfNeeded() async {
         guard let sectionID, loadedSection != sectionID else { return }
-        loadCached()
+        await loadCached()
         await refresh()
     }
 
@@ -90,7 +94,7 @@ final class MusicLibrary {
 
     func refresh() async {
         guard let server, let sectionID else { return }
-        loadCached()
+        await loadCached()
         guard isOnline else { loadedSection = sectionID; return }
         isLoading = true
         defer { isLoading = false }
@@ -107,8 +111,15 @@ final class MusicLibrary {
         await loadPlaylists()
         prefetchCovers()
         // Keep the song list saved too, so every album can be opened offline.
-        tracksLoaded = false
-        Task { await loadTracks() }
+        // The full song list is big; re-fetch it at most once a day (it is already saved on disk).
+        let last = defaults.object(forKey: "music.tracksFetchedAt") as? Date ?? .distantPast
+        if Date().timeIntervalSince(last) > 86_400 || tracks.isEmpty {
+            tracksLoaded = false
+            Task {
+                await loadTracks()
+                if tracksLoaded { defaults.set(Date(), forKey: "music.tracksFetchedAt") }
+            }
+        }
     }
 
     func prefetchCovers() {

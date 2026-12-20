@@ -26,7 +26,7 @@ final class MetadataIndexer {
     func updateCounts(model: AppModel) {
         guard let server = model.server else { return }
         totalCount = model.books.count
-        detailedCount = model.books.filter { server.cachedItems("children-\($0.id)") != nil }.count
+        detailedCount = model.books.filter { server.hasCached("children-\($0.id)") }.count
     }
 
     /// Fetches details for every book. With `force`, books that already have details are fetched again.
@@ -38,7 +38,7 @@ final class MetadataIndexer {
         task = Task { [weak self] in
             for book in books {
                 guard !Task.isCancelled, NetworkMonitor.isOnlineNow else { break }
-                let known = server.cachedItems("children-\(book.id)") != nil
+                let known = server.hasCached("children-\(book.id)")
                 if known && !force && !(Self.readsEmbedded && self?.needsNarrator(book) == true) {
                     continue
                 }

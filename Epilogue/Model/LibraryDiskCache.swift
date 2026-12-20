@@ -32,6 +32,11 @@ enum LibraryDiskCache {
         return pages.flatMap { $0.mediaContainer.metadata }
     }
 
+    /// Same as `load`, but decodes on a background thread (song lists can be tens of thousands of items).
+    static func loadAsync(name: String) async -> [PlexMetadata]? {
+        await Task.detached(priority: .userInitiated) { load(name: name) }.value
+    }
+
     static func exists(name: String) -> Bool {
         FileManager.default.fileExists(atPath: file(name).path)
     }

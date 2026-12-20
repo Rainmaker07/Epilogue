@@ -110,7 +110,7 @@ struct RootView: View {
             guard newPhase == .active else { return }
             Task {
                 await model.reconnectIfNeeded()
-                await model.refresh()
+                await model.refresh(force: false)
                 if model.mode == .music { await model.music.refresh() }
             }
         }

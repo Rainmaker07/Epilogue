@@ -129,6 +129,14 @@ extension PlexServer {
         }
     }
 
+    func cachedItemsAsync(_ suffix: String) async -> [PlexMetadata]? {
+        await LibraryDiskCache.loadAsync(name: cacheName(suffix))
+    }
+
+    func hasCached(_ suffix: String) -> Bool {
+        LibraryDiskCache.exists(name: cacheName(suffix))
+    }
+
     func cachedItems(_ suffix: String) -> [PlexMetadata]? {
         LibraryDiskCache.load(name: cacheName(suffix))
     }
