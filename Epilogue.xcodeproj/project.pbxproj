@@ -37,6 +37,7 @@
 		65C00BD338B0FDFEA2914F4C /* PlexServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054219253575D624A4771C8B /* PlexServer.swift */; };
 		672D7ABE6A5D041D7B1C552D /* ServerPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABD6ABD25855562DB11CECA /* ServerPickerView.swift */; };
 		707745232FC90072CA7B4B76 /* Music.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC66D2075C23BB579C040A34 /* Music.swift */; };
+		71BA19E6D4FC7955939F23AF /* MusicEQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52E32618532C87AD3FAB33C8 /* MusicEQ.swift */; };
 		71F5D534F4E8E83175384FBE /* PlexTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB97B8892142209ACC4089F /* PlexTV.swift */; };
 		72AE1B64BD15E7788C07AF6B /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78E5D28ABD59BA07AEA98C8 /* PlayerView.swift */; };
 		7379FED1C4DBF3DEAE91EF06 /* TVScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092BC2B37CD1B54412C3F07F /* TVScreens.swift */; };
@@ -579,6 +580,7 @@
 				9BD2BE6A437522EBCCB78CF8 /* LibraryDiskCache.swift in Sources */,
 				9E7E640022E7B2D37EEAF150 /* MP4Chapters.swift in Sources */,
 				0066F0CF72ED227387AE67C6 /* Music.swift in Sources */,
+				71BA19E6D4FC7955939F23AF /* MusicEQ.swift in Sources */,
 				1631213ED9E5C1EA62ABCF68 /* NetworkMonitor.swift in Sources */,
 				9B5F2D2D827DCB9972E10BDA /* PlexHTTP.swift in Sources */,
 				49208166AD860CA91E799256 /* PlexModels.swift in Sources */,
