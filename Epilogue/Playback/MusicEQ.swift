@@ -161,9 +161,9 @@ enum EQTap {
                 context.process(bufferList, frames: Int(framesOut.pointee))
             }
         )
-        var tap: Unmanaged<MTAudioProcessingTap>?
+        var tap: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-        guard status == noErr, let tap else { return nil }
-        return tap.takeRetainedValue()
+        guard status == noErr else { return nil }
+        return tap
     }
 }
