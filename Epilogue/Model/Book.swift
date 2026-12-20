@@ -31,6 +31,8 @@ struct Book: Identifiable, Hashable {
     var duration: TimeInterval?
     var sectionID: String?
     var overlay: BookOverlay
+    /// Narrators read from the files' tags; used only when none were entered by hand.
+    var embeddedNarrators: [String] = []
 
     init(plex m: PlexMetadata, overlay: BookOverlay) {
         id = m.ratingKey
@@ -60,7 +62,7 @@ struct Book: Identifiable, Hashable {
 
     var author: String { overlay.authorOverride?.nonEmpty ?? plexAuthor }
     var subtitle: String? { overlay.subtitle?.nonEmpty }
-    var narrators: [String] { overlay.narrators }
+    var narrators: [String] { overlay.narrators.isEmpty ? embeddedNarrators : overlay.narrators }
     var series: String? { overlay.series?.nonEmpty ?? collections.first }
     var seriesIndex: String? { overlay.seriesIndex?.nonEmpty }
     var tags: [String] { overlay.tags }

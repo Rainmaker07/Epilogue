@@ -32,6 +32,7 @@ final class AppModel {
     let lastfm = LastFMClient()
     let bookmarks = BookmarkStore()
     @ObservationIgnored let cloud: CloudSync
+    let indexer = MetadataIndexer()
 
     @ObservationIgnored private var albums: [PlexMetadata] = []
     @ObservationIgnored private var accountToken: String?
@@ -40,6 +41,7 @@ final class AppModel {
     init() {
         cloud = CloudSync(overlays: overlays, progress: progress, bookmarks: bookmarks, stats: stats)
         cloud.onRemoteChange = { [weak self] in self?.rebuildBooks() }
+        indexer.onNarratorsChanged = { [weak self] in self?.rebuildBooks() }
     }
 
     // MARK: - Lifecycle
@@ -228,6 +230,7 @@ final class AppModel {
             let (newAlbums, newArtists) = try await (albumRequest, artistRequest)
             apply(albums: newAlbums, artists: newArtists)
             prefetchCovers()
+            indexer.refresh(model: self, force: false)
         } catch {
             if books.isEmpty { errorMessage = error.localizedDescription }
         }
@@ -277,8 +280,12 @@ final class AppModel {
         rebuildBooks()
     }
 
-    private func rebuildBooks() {
-        books = albums.map { Book(plex: $0, overlay: overlays.overlay(for: key($0.ratingKey))) }
+    func rebuildBooks() {
+        books = albums.map {
+            var book = Book(plex: $0, overlay: overlays.overlay(for: key($0.ratingKey)))
+            book.embeddedNarrators = indexer.embeddedNarrators[$0.ratingKey] ?? []
+            return book
+        }
             .sorted { $0.sortTitle.localizedStandardCompare($1.sortTitle) == .orderedAscending }
     }
 

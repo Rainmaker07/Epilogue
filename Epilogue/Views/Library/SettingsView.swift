@@ -29,6 +29,10 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    NavigationLink("Metadata") { MetadataSettingsView() }
+                }
+
                 Section("Plex") {
                     LabeledContent("Account", value: model.user?.displayName ?? "—")
                     LabeledContent("Server", value: model.server?.name ?? "—")
