@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: app.epilogue
   deploymentTarget:
     iOS: "26.0"
+    tvOS: "26.0"
   createIntermediateGroups: true
   developmentLanguage: en
 settings:
@@ -93,7 +94,49 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  EpilogueTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: EpilogueTV
+      - path: Epilogue/Plex
+      - path: Epilogue/Model
+        includes:
+          - NetworkMonitor.swift
+          - LibraryDiskCache.swift
+          - Keychain.swift
+          - Formatting.swift
+          - Music.swift
+          - StringExtras.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID)
+        PRODUCT_NAME: Epilogue
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: EpilogueTV/Info.plist
+      properties:
+        CFBundleDisplayName: Epilogue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Epilogue connects to your Plex server on your local network to stream your audiobooks and music.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
 schemes:
+  EpilogueTV:
+    build:
+      targets:
+        EpilogueTV: all
+    run:
+      config: Debug
+    archive:
+      config: Release
   Epilogue:
     build:
       targets:

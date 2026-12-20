@@ -16,14 +16,22 @@ enum PlexIdentity {
         return created
     }()
 
+    #if os(tvOS)
+    static let platform = "tvOS"
+    static let device = "Apple TV"
+    #else
+    static let platform = "iOS"
+    static let device = "iPhone"
+    #endif
+
     static var headers: [String: String] {
         [
             "Accept": "application/json",
             "X-Plex-Product": product,
             "X-Plex-Version": version,
             "X-Plex-Client-Identifier": clientIdentifier,
-            "X-Plex-Platform": "iOS",
-            "X-Plex-Device": "iPhone",
+            "X-Plex-Platform": platform,
+            "X-Plex-Device": device,
             "X-Plex-Device-Name": product,
             "X-Plex-Provides": "player",
         ]

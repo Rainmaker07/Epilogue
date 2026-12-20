@@ -4,8 +4,13 @@ import Foundation
 /// Responses are stored as the raw JSON Plex sent, and decoded again with the normal models.
 enum LibraryDiskCache {
     private static let folder: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Epilogue/Library", isDirectory: true)
+        #if os(tvOS)
+        // Apple TV apps may only write to the caches folder.
+        let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #else
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #endif
+        let base = root.appendingPathComponent("Epilogue/Library", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }()

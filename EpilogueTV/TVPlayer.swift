@@ -1,0 +1,239 @@
+import AVFoundation
+import MediaPlayer
+import Observation
+import UIKit
+
+/// One song or one part of an audiobook, ready to stream.
+struct TVPlayItem: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let thumb: String?
+    let duration: TimeInterval
+    let url: URL
+    let mimeType: String?
+}
+
+/// Streams audiobooks and music, reports progress back to Plex, and drives the Siri Remote controls.
+@MainActor @Observable
+final class TVPlayer {
+    private(set) var items: [TVPlayItem] = []
+    private(set) var index = 0
+    private(set) var position: TimeInterval = 0
+    private(set) var isPlaying = false
+    private(set) var artwork: UIImage?
+    var showsNowPlaying = false
+
+    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var server: PlexServer?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var lastReport = Date.distantPast
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionReady = false
+
+    var current: TVPlayItem? { items.indices.contains(index) ? items[index] : nil }
+    var duration: TimeInterval { current?.duration ?? 0 }
+
+    init() {
+        configureRemoteCommands()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    static func item(for track: PlexMetadata, server: PlexServer, title: String? = nil, subtitle: String, thumb: String?) -> TVPlayItem? {
+        guard let part = track.part else { return nil }
+        return TVPlayItem(
+            id: track.ratingKey, title: title ?? track.title, subtitle: subtitle, thumb: thumb,
+            duration: track.seconds, url: server.streamURL(partKey: part.key),
+            mimeType: mime(container: part.container, file: part.file)
+        )
+    }
+
+    private static func mime(container: String?, file: String?) -> String? {
+        let ext = (container ?? file.map { URL(fileURLWithPath: $0).pathExtension } ?? "").lowercased()
+        switch ext {
+        case "m4b", "m4a", "mp4", "alac": return "audio/mp4"
+        case "mp3", "mpeg": return "audio/mpeg"
+        case "aac": return "audio/aac"
+        case "flac": return "audio/flac"
+        default: return nil
+        }
+    }
+
+    // MARK: Starting
+
+    func start(_ items: [TVPlayItem], at index: Int, offset: TimeInterval = 0, server: PlexServer) {
+        guard items.indices.contains(index) else { return }
+        self.server = server
+        self.items = items
+        load(index, offset: offset)
+        showsNowPlaying = true
+    }
+
+    func stop() {
+        report("stopped")
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        items = []
+        isPlaying = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func prepareSession() {
+        guard !sessionReady else { return }
+        sessionReady = true
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    private func load(_ newIndex: Int, offset: TimeInterval) {
+        if current != nil { report("stopped") }
+        prepareSession()
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        index = newIndex
+        let item = items[newIndex]
+        var options: [String: Any] = [:]
+        if let mime = item.mimeType { options[AVURLAssetOverrideMIMETypeKey] = mime }
+        let playerItem = AVPlayerItem(asset: AVURLAsset(url: item.url, options: options))
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.itemEnded() }
+        }
+        player.replaceCurrentItem(with: playerItem)
+        position = offset
+        if offset > 1 {
+            player.seek(to: CMTime(seconds: offset, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        player.play()
+        isPlaying = true
+        loadArtwork(item)
+        updateNowPlaying()
+        report("playing")
+    }
+
+    private func itemEnded() {
+        if let server, let finished = current {
+            Task { try? await server.scrobble(finished.id) }
+        }
+        if index + 1 < items.count {
+            load(index + 1, offset: 0)
+        } else {
+            report("stopped")
+            isPlaying = false
+            updateNowPlaying()
+        }
+    }
+
+    // MARK: Transport
+
+    func play() {
+        guard current != nil else { return }
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+        report("playing")
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+        report("paused")
+    }
+
+    func togglePlayPause() { isPlaying ? pause() : play() }
+
+    func skip(by seconds: TimeInterval) { seek(to: position + seconds) }
+
+    func seek(to time: TimeInterval) {
+        let target = min(max(0, time), max(0, duration - 0.5))
+        position = target
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        updateNowPlaying()
+        report(isPlaying ? "playing" : "paused")
+    }
+
+    func next() {
+        guard index + 1 < items.count else { return }
+        load(index + 1, offset: 0)
+    }
+
+    func previous() {
+        if position > 5 || index == 0 { seek(to: 0) } else { load(index - 1, offset: 0) }
+    }
+
+    // MARK: Progress
+
+    private func tick() {
+        guard current != nil else { return }
+        let time = player.currentTime().seconds
+        if time.isFinite { position = time }
+        if isPlaying, Date().timeIntervalSince(lastReport) > 10 { report("playing") }
+    }
+
+    private func report(_ state: String) {
+        guard let server, let item = current else { return }
+        lastReport = Date()
+        let time = position
+        Task { try? await server.timeline(ratingKey: item.id, state: state, time: time, duration: item.duration) }
+    }
+
+    // MARK: System integration
+
+    private func loadArtwork(_ item: TVPlayItem) {
+        artwork = nil
+        artworkTask?.cancel()
+        guard let server, let url = server.imageURL(item.thumb, size: 1024) else { return }
+        artworkTask = Task { [weak self] in
+            guard let data = try? await PlexHTTP.send(URLRequest(url: url)), let image = UIImage(data: data),
+                  !Task.isCancelled else { return }
+            self?.artwork = image
+            self?.updateNowPlaying()
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let item = current else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: item.title,
+            MPMediaItemPropertyArtist: item.subtitle,
+            MPMediaItemPropertyPlaybackDuration: item.duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+        ]
+        if let artwork {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func configureRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        func handle(_ command: MPRemoteCommand, _ action: @escaping @MainActor (TVPlayer) -> Void) {
+            command.isEnabled = true
+            command.addTarget { [weak self] _ in
+                Task { @MainActor in if let self { action(self) } }
+                return .success
+            }
+        }
+        handle(center.playCommand) { $0.play() }
+        handle(center.pauseCommand) { $0.pause() }
+        handle(center.togglePlayPauseCommand) { $0.togglePlayPause() }
+        handle(center.nextTrackCommand) { $0.next() }
+        handle(center.previousTrackCommand) { $0.previous() }
+        center.skipForwardCommand.preferredIntervals = [30]
+        center.skipBackwardCommand.preferredIntervals = [15]
+        handle(center.skipForwardCommand) { $0.skip(by: 30) }
+        handle(center.skipBackwardCommand) { $0.skip(by: -15) }
+        center.changePlaybackPositionCommand.isEnabled = true
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let time = event.positionTime
+            Task { @MainActor in self?.seek(to: time) }
+            return .success
+        }
+    }
+}

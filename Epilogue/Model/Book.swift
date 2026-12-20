@@ -1,12 +1,5 @@
 import Foundation
 
-extension String {
-    /// `nil` when the string is empty or only whitespace.
-    var nonEmpty: String? {
-        trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : self
-    }
-}
-
 /// A book as Epilogue shows it: Plex album data merged with Epilogue's own metadata overlay.
 struct Book: Identifiable, Hashable {
     let id: String

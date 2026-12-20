@@ -2,8 +2,9 @@ import Foundation
 
 /// Account-level Plex API (plex.tv): PIN sign-in, user and server discovery.
 enum PlexTV {
-    static func createPin() async throws -> PlexPin {
-        let url = URL(string: "https://plex.tv/api/v2/pins?strong=true")!
+    /// `strong: false` gives the short code that is typed in at plex.tv/link (used on Apple TV).
+    static func createPin(strong: Bool = true) async throws -> PlexPin {
+        let url = URL(string: "https://plex.tv/api/v2/pins?strong=\(strong)")!
         return try await PlexHTTP.decode(PlexPin.self, PlexHTTP.request(url, method: "POST"))
     }
 
