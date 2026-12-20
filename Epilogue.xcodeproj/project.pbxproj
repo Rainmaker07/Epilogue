@@ -8,11 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		010FEC9A7BEEFEA29B1FB8E6 /* Book.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42B1D168E777F85A09102F7A /* Book.swift */; };
+		08FAF04BFD98813288F14547 /* HomeLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE75AD6BC81A06E433610CF4 /* HomeLayout.swift */; };
 		0AF3FC0930A05E7F33836D43 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 202ADC96FE737ED2BB5C68F8 /* Keychain.swift */; };
 		1133DACF26086A52B39B2AF9 /* SleepTimerLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 898DA5E6D746A6602BCCE921 /* SleepTimerLiveActivity.swift */; };
 		17CE53FFDB9998BA04ED1D84 /* LiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A283A28E442D76609306A87E /* LiveActivityIntents.swift */; };
+		19F369140A7BA71122C9C863 /* HomeCustomizeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F5934EE1F46A14CE2D0F580 /* HomeCustomizeView.swift */; };
 		1A8136F733821C1966EC44CF /* MetadataEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68DE39D8E9BC9AFB8834D8A1 /* MetadataEditorView.swift */; };
 		21D84460B60222B2465EFC67 /* MusicHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C413DF3FCD61F107BD9EE8B5 /* MusicHomeView.swift */; };
+		2291035F715DF4ABFA282582 /* HomeListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFD444468F3A98855400738 /* HomeListView.swift */; };
 		29A10743D7A6A03D6D6E6B7F /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A651C5EBB2F1DDF8060AE4 /* LibraryView.swift */; };
 		2F27DEDB6F623E0C4603AAD4 /* MusicTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E57E0514435B32D6D929AF6 /* MusicTabView.swift */; };
 		311257D75181AA3FA94607D9 /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 164FB81EAA7525A4F6C38505 /* StatsView.swift */; };
@@ -115,6 +118,7 @@
 		68DE39D8E9BC9AFB8834D8A1 /* MetadataEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataEditorView.swift; sourceTree = "<group>"; };
 		73EB91F296FB96AA3C018AF6 /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
 		73EE7D9A3842847593FEA408 /* MetadataIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataIndexer.swift; sourceTree = "<group>"; };
+		7F5934EE1F46A14CE2D0F580 /* HomeCustomizeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCustomizeView.swift; sourceTree = "<group>"; };
 		887C919831AB2EB75821E2EE /* MusicComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicComponents.swift; sourceTree = "<group>"; };
 		898DA5E6D746A6602BCCE921 /* SleepTimerLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimerLiveActivity.swift; sourceTree = "<group>"; };
 		8ABD6ABD25855562DB11CECA /* ServerPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerPickerView.swift; sourceTree = "<group>"; };
@@ -147,6 +151,8 @@
 		F8A651C5EBB2F1DDF8060AE4 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		FBA6455A9A3076A8252F0E07 /* MetadataSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataSettingsView.swift; sourceTree = "<group>"; };
 		FC66D2075C23BB579C040A34 /* Music.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Music.swift; sourceTree = "<group>"; };
+		FCFD444468F3A98855400738 /* HomeListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeListView.swift; sourceTree = "<group>"; };
+		FE75AD6BC81A06E433610CF4 /* HomeLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeLayout.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -224,6 +230,8 @@
 			isa = PBXGroup;
 			children = (
 				2A78456566BF045F4A00452D /* AuthorsView.swift */,
+				7F5934EE1F46A14CE2D0F580 /* HomeCustomizeView.swift */,
+				FCFD444468F3A98855400738 /* HomeListView.swift */,
 				2F9790F58BBB49E59A54797D /* HomeView.swift */,
 				F8A651C5EBB2F1DDF8060AE4 /* LibraryView.swift */,
 				02C88159CD12DA469AC92707 /* MainTabView.swift */,
@@ -303,6 +311,7 @@
 				42B1D168E777F85A09102F7A /* Book.swift */,
 				10D7D993D5FE4D7CEA5B4954 /* CloudSync.swift */,
 				73EB91F296FB96AA3C018AF6 /* Formatting.swift */,
+				FE75AD6BC81A06E433610CF4 /* HomeLayout.swift */,
 				202ADC96FE737ED2BB5C68F8 /* Keychain.swift */,
 				AE8DB9B2886134BF4996F7E6 /* LastFM.swift */,
 				DEB8267F3DD79200CEECE9DE /* LibraryDiskCache.swift */,
@@ -481,6 +490,9 @@
 				EDC196BB38E21024575A43DB /* EpilogueApp.swift in Sources */,
 				8C6688883BAA20E2048248E4 /* EpilogueIntents.swift in Sources */,
 				980E310941596396DD1E0D3F /* Formatting.swift in Sources */,
+				19F369140A7BA71122C9C863 /* HomeCustomizeView.swift in Sources */,
+				08FAF04BFD98813288F14547 /* HomeLayout.swift in Sources */,
+				2291035F715DF4ABFA282582 /* HomeListView.swift in Sources */,
 				FAA32D2CDE05AAD1585A0A23 /* HomeView.swift in Sources */,
 				0AF3FC0930A05E7F33836D43 /* Keychain.swift in Sources */,
 				F8FB036BABDA65D34FB4BC5E /* LastFM.swift in Sources */,
