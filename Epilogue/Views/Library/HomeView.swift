@@ -8,6 +8,7 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
+                OfflineBanner()
                 if !model.continueListening.isEmpty {
                     section("Continue Listening") {
                         ScrollView(.horizontal, showsIndicators: false) {

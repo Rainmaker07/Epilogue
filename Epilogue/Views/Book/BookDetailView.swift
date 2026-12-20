@@ -67,6 +67,8 @@ struct BookDetailView: View {
             MetadataEditorView(book: book, tracks: tracks)
         }
         .task(id: book.id) {
+            // Saved copy first so the page fills in instantly (and works offline), then refresh.
+            await loadTracks(book, preferCache: true)
             await model.reloadBook(book.id)
             await loadTracks(book)
         }
@@ -76,8 +78,8 @@ struct BookDetailView: View {
         }
     }
 
-    private func loadTracks(_ book: Book) async {
-        if let loaded = try? await model.tracks(for: book) { tracks = loaded }
+    private func loadTracks(_ book: Book, preferCache: Bool = false) async {
+        if let loaded = try? await model.tracks(for: book, preferCache: preferCache) { tracks = loaded }
     }
 
     private var totalDuration: TimeInterval? {

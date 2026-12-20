@@ -8,6 +8,8 @@ enum PlayerKind: String, Identifiable {
 /// The bottom mini player and full-screen players, shared by the audiobook and music tab bars.
 struct PlayerChrome: ViewModifier {
     @Environment(MusicEngine.self) private var music
+    @Environment(AppModel.self) private var model
+    @Environment(PlayerEngine.self) private var player
     @State private var presented: PlayerKind?
     @Namespace private var transition
 
@@ -15,7 +17,7 @@ struct PlayerChrome: ViewModifier {
         content
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory {
-                if music.isActive, music.current != nil {
+                if music.current != nil, music.isActive || (model.mode == .music && !player.isActive) {
                     MusicMiniPlayer { presented = .music }
                         .matchedTransitionSource(id: "player", in: transition)
                 } else {

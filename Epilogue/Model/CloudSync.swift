@@ -19,11 +19,14 @@ final class CloudSync {
     private var started = false
     private var dirty: Set<String> = []
     private var pushTask: Task<Void, Never>?
+    private var exportQueue: (() -> Data?)?
+    private var mergeQueue: ((Data) -> Void)?
 
     private enum Key {
         static let overlays = "overlays"
         static let progress = "progress"
         static let bookmarks = "bookmarks"
+        static let queue = "music.queue"
     }
 
     init(overlays: OverlayStore, progress: ProgressStore, bookmarks: BookmarkStore, stats: StatsStore) {
@@ -37,6 +40,14 @@ final class CloudSync {
         if !Self.isEnabled { return "Off" }
         return Self.isSignedIn ? "On" : "Not signed in to iCloud"
     }
+
+    /// Connects the music play queue, which is synced like the other data.
+    func attachQueue(export: @escaping () -> Data?, merge: @escaping (Data) -> Void) {
+        exportQueue = export
+        mergeQueue = merge
+    }
+
+    func queueDidChange() { markDirty(Key.queue) }
 
     func start() {
         guard !started else { return }
@@ -59,7 +70,7 @@ final class CloudSync {
         guard Self.isEnabled else { return }
         kv.synchronize()
         pull(changed: nil)
-        for key in [Key.overlays, Key.progress, Key.bookmarks, StatsStore.syncKey] { dirty.insert(key) }
+        for key in [Key.overlays, Key.progress, Key.bookmarks, StatsStore.syncKey, Key.queue] { dirty.insert(key) }
         flushDirty()
     }
 
@@ -71,6 +82,7 @@ final class CloudSync {
         if wants(Key.overlays), let data = kv.data(forKey: Key.overlays) { overlaysChanged = overlays.merge(data) }
         if wants(Key.progress), let data = kv.data(forKey: Key.progress) { _ = progress.merge(data) }
         if wants(Key.bookmarks), let data = kv.data(forKey: Key.bookmarks) { _ = bookmarks.merge(data) }
+        if wants(Key.queue), let data = kv.data(forKey: Key.queue) { mergeQueue?(data) }
 
         let statKeys = (changed ?? Array(kv.dictionaryRepresentation.keys)).filter { $0.hasPrefix("stats.") }
         for key in statKeys {
@@ -98,6 +110,7 @@ final class CloudSync {
             case Key.overlays: data = overlays.exportData()
             case Key.progress: data = progress.exportData()
             case Key.bookmarks: data = bookmarks.exportData()
+            case Key.queue: data = exportQueue?()
             default: data = key == StatsStore.syncKey ? stats.exportData() : nil
             }
             // Stay well below iCloud's 1 MB key-value limit.

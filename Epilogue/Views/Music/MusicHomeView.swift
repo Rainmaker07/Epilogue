@@ -8,6 +8,7 @@ struct MusicHomeView: View {
         let music = model.music
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
+                OfflineBanner()
                 AlbumShelf(title: "Recently Played", albums: music.recentlyPlayed)
                 AlbumShelf(title: "Recently Added", albums: music.recentlyAdded)
                 if !music.playlists.isEmpty {
@@ -68,7 +69,7 @@ struct MusicHomeView: View {
 
 struct MusicLibraryView: View {
     enum Part: String, CaseIterable, Identifiable {
-        case artists = "Artists", albums = "Albums", songs = "Songs", favourites = "Favourites"
+        case artists = "Artists", albums = "Albums", songs = "Songs", favourites = "Favourites", downloaded = "Downloaded"
         var id: String { rawValue }
     }
 
@@ -90,6 +91,7 @@ struct MusicLibraryView: View {
             case .albums: ScrollView { AlbumGrid(albums: model.music.albums).padding(.vertical) }
             case .songs: songs(model.music.tracks)
             case .favourites: favourites
+            case .downloaded: downloaded
             }
         }
         .navigationTitle("Library")
@@ -127,6 +129,46 @@ struct MusicLibraryView: View {
         .listStyle(.plain)
         .overlay {
             if model.music.isLoadingTracks && items.isEmpty { ProgressView("Loading songs…") }
+        }
+    }
+
+    private var downloaded: some View {
+        let keys = Set(model.downloads.entries.filter { $0.value.completed }.keys)
+        let albums = model.music.albums.filter { keys.contains(model.music.albumKey($0.ratingKey)) }
+        let playlists = model.music.playlists.filter { keys.contains(model.music.playlistKey($0.ratingKey)) }
+        return List {
+            if !albums.isEmpty {
+                Section("Albums") {
+                    ForEach(albums, id: \.ratingKey) { album in
+                        NavigationLink(value: MusicRoute.album(album.ratingKey)) {
+                            HStack(spacing: 12) {
+                                CoverView(url: model.imageURL(album.thumb, size: 120), title: "", cornerRadius: 6)
+                                    .frame(width: 44, height: 44)
+                                VStack(alignment: .leading) {
+                                    Text(album.title).lineLimit(1)
+                                    Text(album.parentTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !playlists.isEmpty {
+                Section("Playlists") {
+                    ForEach(playlists, id: \.ratingKey) { playlist in
+                        NavigationLink(value: MusicRoute.playlist(playlist.ratingKey)) {
+                            Label(playlist.title, systemImage: "music.note.list")
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if albums.isEmpty && playlists.isEmpty {
+                ContentUnavailableView("Nothing downloaded", systemImage: "arrow.down.circle",
+                                       description: Text("Download albums or playlists to play them offline."))
+            }
         }
     }
 
@@ -236,9 +278,29 @@ struct MusicSearchView: View {
     @Environment(MusicEngine.self) private var music
     @State private var query = ""
     @State private var hubs: [PlexHub] = []
+    @State private var usingLocal = false
+
+    /// Offline (or if the server search fails) search runs over the saved library.
+    private func localItems(_ type: String) -> [PlexMetadata] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard text.count >= 2 else { return [] }
+        func hit(_ item: PlexMetadata) -> Bool {
+            [item.title, item.parentTitle, item.grandparentTitle, item.originalTitle]
+                .contains { $0?.localizedCaseInsensitiveContains(text) == true }
+        }
+        let library = model.music
+        switch type {
+        case "artist": return library.artists.filter { $0.title.localizedCaseInsensitiveContains(text) }.prefix(20).map { $0 }
+        case "album": return library.albums.filter(hit).prefix(20).map { $0 }
+        case "track": return library.tracks.filter(hit).prefix(30).map { $0 }
+        case "playlist": return library.playlists.filter { $0.title.localizedCaseInsensitiveContains(text) }
+        default: return []
+        }
+    }
 
     private func items(_ type: String) -> [PlexMetadata] {
-        hubs.filter { $0.type == type }.flatMap(\.metadata)
+        if !model.isOnline || usingLocal { return localItems(type) }
+        return hubs.filter { $0.type == type }.flatMap(\.metadata)
     }
 
     var body: some View {
@@ -300,11 +362,17 @@ struct MusicSearchView: View {
             let text = query.trimmingCharacters(in: .whitespaces)
             guard text.count >= 2 else { hubs = []; return }
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, let server = model.server else { return }
-            hubs = (try? await server.search(text, section: model.music.sectionID)) ?? []
+            guard !Task.isCancelled, let server = model.server, model.isOnline else { return }
+            if let found = try? await server.search(text, section: model.music.sectionID) {
+                hubs = found
+                usingLocal = false
+            } else {
+                usingLocal = true
+            }
+            if model.music.tracks.isEmpty { await model.music.loadTracks() }
         }
         .overlay {
-            if query.count >= 2 && hubs.allSatisfy({ $0.metadata.isEmpty }) {
+            if query.count >= 2 && ["artist", "album", "track", "playlist"].allSatisfy({ items($0).isEmpty }) {
                 ContentUnavailableView.search(text: query)
             }
         }

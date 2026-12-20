@@ -11,6 +11,8 @@ struct SettingsView: View {
     @AppStorage("player.liveActivity") private var liveActivity = true
     @AppStorage(CloudSync.enabledKey) private var iCloudSync = true
     @AppStorage("downloads.cellular") private var downloadOnCellular = false
+    @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
+    @State private var imageBytes: Int64 = 0
     @State private var confirmSignOut = false
     @State private var confirmClearDownloads = false
 
@@ -65,6 +67,23 @@ struct SettingsView: View {
                 } footer: {
                     Text("Syncs the data Epilogue stores itself (narrators, series, tags, notes, bookmarks, progress and stats) between your devices. Plex data syncs through Plex.")
                 }
+
+                Section {
+                    Toggle("Save artwork for offline", isOn: $saveImages)
+                    LabeledContent("Artwork cache", value: ByteCountFormatter.string(fromByteCount: imageBytes, countStyle: .file))
+                    Button("Clear Offline Cache") {
+                        LibraryDiskCache.clear()
+                        Task {
+                            await ImagePipeline.shared.clear()
+                            imageBytes = await ImagePipeline.shared.byteCount()
+                        }
+                    }
+                } header: {
+                    Text("Offline Browsing")
+                } footer: {
+                    Text("Your library details and artwork are saved on this device, so you can browse everything without a connection. Playing needs a download or a connection.")
+                }
+                .task { imageBytes = await ImagePipeline.shared.byteCount() }
 
                 Section {
                     Toggle("Download over cellular", isOn: $downloadOnCellular)

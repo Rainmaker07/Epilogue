@@ -45,7 +45,7 @@ struct AlbumDetailView: View {
                         }
                         .buttonStyle(.glass)
                         MusicDownloadButton(key: model.music.albumKey(albumID), title: album.title) {
-                            try await model.server?.children(albumID) ?? []
+                            try await model.server?.cachedChildren(albumID) ?? []
                         }
                         HeartButton(id: albumID, rating: album.userRating).font(.title3)
                     }
@@ -63,8 +63,11 @@ struct AlbumDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task(id: albumID) {
                 guard !loaded else { return }
-                if let children = try? await model.server?.children(albumID) { items = sortedTracks(children) }
+                // Saved copy first, then the server; the song list from the library cache is the last resort.
+                if let cached = try? await model.server?.cachedChildren(albumID, preferCache: true) { items = sortedTracks(cached) }
+                else { items = sortedTracks(model.music.tracks(inAlbum: albumID)) }
                 loaded = true
+                if let children = try? await model.server?.cachedChildren(albumID) { items = sortedTracks(children) }
             }
             .overlay { if !loaded { ProgressView() } }
         } else {
@@ -154,7 +157,7 @@ struct ArtistDetailView: View {
     }
 
     private func playAll(shuffled: Bool) async {
-        guard let server = model.server, let leaves = try? await server.allLeaves(artistID) else { return }
+        guard let server = model.server, let leaves = try? await server.cachedAllLeaves(artistID) else { return }
         let tracks = sortedTracks(leaves).map(MusicTrack.init)
         guard !tracks.isEmpty else { return }
         music.play(tracks, startAt: shuffled ? Int.random(in: 0..<tracks.count) : 0, shuffled: shuffled)
@@ -195,7 +198,7 @@ struct PlaylistDetailView: View {
                             }
                             .buttonStyle(.glass)
                             MusicDownloadButton(key: model.music.playlistKey(playlistID), title: playlist.title) {
-                                try await model.server?.playlistItems(playlistID) ?? []
+                                try await model.server?.cachedPlaylistItems(playlistID) ?? []
                             }
                         }
                         .controlSize(.large)
@@ -254,7 +257,11 @@ struct PlaylistDetailView: View {
     }
 
     private func load() async {
-        if let fetched = try? await model.server?.playlistItems(playlistID) { items = fetched.filter { $0.part != nil } }
+        if let cached = try? await model.server?.cachedPlaylistItems(playlistID, preferCache: true) {
+            items = cached.filter { $0.part != nil }
+            loaded = true
+        }
+        if let fetched = try? await model.server?.cachedPlaylistItems(playlistID) { items = fetched.filter { $0.part != nil } }
         loaded = true
     }
 }

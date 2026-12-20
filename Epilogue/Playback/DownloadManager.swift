@@ -16,6 +16,8 @@ final class DownloadManager {
         var files: [String: String]   // track ratingKey -> file name
         var bytes: Int64
         var completed: Bool
+        /// Music download quality in kbps (MP3). nil means the original file.
+        var quality: Int?
     }
 
     private(set) var entries: [String: Entry]
@@ -78,7 +80,7 @@ final class DownloadManager {
 
     /// Downloads any set of Plex tracks (an audiobook, a music album or a playlist) under `key`.
     func download(
-        key: String, title: String, server: PlexServer,
+        key: String, title: String, server: PlexServer, quality: Int = 0,
         loadTracks: () async throws -> [PlexMetadata]
     ) async {
         guard active[key] == nil else { return }
@@ -88,19 +90,37 @@ final class DownloadManager {
         do {
             let tracks = try await loadTracks()
             let totalSeconds = max(1, tracks.reduce(0) { $0 + $1.seconds })
-            var entry = Entry(title: title, files: [:], bytes: 0, completed: false)
+            var entry = Entry(title: title, files: [:], bytes: 0, completed: false, quality: quality > 0 ? quality : nil)
             var doneSeconds: TimeInterval = 0
             for track in tracks {
                 guard let part = track.part, !cancelled.contains(key) else { continue }
-                let ext = URL(fileURLWithPath: part.file ?? "").pathExtension.nonEmpty ?? part.container ?? "m4b"
-                let name = "\(key.replacingOccurrences(of: ":", with: "_"))_\(track.ratingKey).\(ext)"
+                let originalExt = URL(fileURLWithPath: part.file ?? "").pathExtension.nonEmpty ?? part.container ?? "m4b"
+                let stem = "\(key.replacingOccurrences(of: ":", with: "_"))_\(track.ratingKey)"
+                let weight = track.seconds / totalSeconds
+                let base = doneSeconds / totalSeconds
+                let progress: (Double) -> Void = { fraction in self.active[key] = base + fraction * weight }
+                var name = "\(stem).\(originalExt)"
+                if quality > 0 {
+                    let converted = "\(stem)_\(quality).mp3"
+                    if FileManager.default.fileExists(atPath: Self.folder.appendingPathComponent(converted).path) {
+                        name = converted
+                    } else {
+                        let temporary = Self.folder.appendingPathComponent(converted)
+                        do {
+                            try await fetch(server.transcodeURL(trackID: track.ratingKey, kbps: quality), to: temporary, key: key, progress: progress)
+                            let bytes = (try? FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber)?.int64Value ?? 0
+                            if bytes < 20_000 { throw PlexError.invalidResponse }
+                            name = converted
+                        } catch {
+                            try? FileManager.default.removeItem(at: temporary)
+                            if cancelled.contains(key) { throw error }
+                            // Conversion isn't available: keep the original file instead.
+                        }
+                    }
+                }
                 let destination = Self.folder.appendingPathComponent(name)
                 if !FileManager.default.fileExists(atPath: destination.path) {
-                    let weight = track.seconds / totalSeconds
-                    let base = doneSeconds / totalSeconds
-                    try await fetch(server.streamURL(partKey: part.key), to: destination, key: key) { fraction in
-                        self.active[key] = base + fraction * weight
-                    }
+                    try await fetch(server.streamURL(partKey: part.key), to: destination, key: key, progress: progress)
                 }
                 let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
                 entry.files[track.ratingKey] = name

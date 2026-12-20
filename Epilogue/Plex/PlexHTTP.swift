@@ -82,6 +82,8 @@ enum PlexHTTP {
 
     @discardableResult
     static func send(_ request: URLRequest) async throws -> Data {
+        // Fail fast instead of waiting out a timeout when the device has no connection at all.
+        if !NetworkMonitor.isOnlineNow { throw URLError(.notConnectedToInternet) }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw PlexError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw PlexError.http(http.statusCode) }

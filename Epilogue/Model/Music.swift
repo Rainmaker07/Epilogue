@@ -23,7 +23,7 @@ enum MusicRoute: Hashable {
 }
 
 /// A song as the music player sees it.
-struct MusicTrack: Identifiable, Hashable {
+struct MusicTrack: Identifiable, Hashable, Codable {
     let id: String
     let title: String
     let artist: String
@@ -109,4 +109,17 @@ struct Lyrics: Hashable {
         guard lines.contains(where: { !$0.text.isEmpty }) else { return nil }
         return Lyrics(lines: lines)
     }
+}
+
+
+/// The play queue as shared between devices (a window around the current song keeps it small).
+struct MusicQueueSnapshot: Codable {
+    var updated: Date
+    var device: String
+    var tracks: [MusicTrack]
+    var index: Int
+    var position: TimeInterval
+    var shuffle: Bool
+    var repeatMode: String
+    var playing: Bool
 }

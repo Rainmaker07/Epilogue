@@ -88,3 +88,97 @@ extension PlexServer {
         return String(data: data, encoding: .utf8)
     }
 }
+
+// MARK: - Offline cache
+
+extension PlexServer {
+    private func cacheName(_ suffix: String) -> String { "\(machineIdentifier)-\(suffix)" }
+
+    /// Paged fetch that also returns the raw responses, so they can be saved for offline browsing.
+    func allItemsRaw(section: String, type: MetadataType, pageSize: Int = 1000) async throws -> (items: [PlexMetadata], pages: [Data]) {
+        var all: [PlexMetadata] = []
+        var pages: [Data] = []
+        var start = 0
+        while true {
+            let data = try await rawGet(
+                "/library/sections/\(section)/all",
+                [("type", "\(type.rawValue)"), ("X-Plex-Container-Start", "\(start)"), ("X-Plex-Container-Size", "\(pageSize)")]
+            )
+            let container = try JSONDecoder().decode(PlexContainer<PlexMetadataList>.self, from: data)
+            let page = container.mediaContainer.metadata
+            pages.append(data)
+            all += page
+            start += page.count
+            let total = container.mediaContainer.totalSize ?? all.count
+            if page.isEmpty || start >= total { break }
+        }
+        return (all, pages)
+    }
+
+    /// Library list that is saved to disk when fetched, and read from disk when offline or unreachable.
+    func cachedLibraryItems(section: String, type: MetadataType, preferCache: Bool = false) async throws -> [PlexMetadata] {
+        let name = cacheName("\(section)-type\(type.rawValue)")
+        if preferCache || !NetworkMonitor.isOnlineNow, let cached = LibraryDiskCache.load(name: name) { return cached }
+        do {
+            let result = try await allItemsRaw(section: section, type: type)
+            LibraryDiskCache.save(result.pages, name: name)
+            return result.items
+        } catch {
+            if let cached = LibraryDiskCache.load(name: name) { return cached }
+            throw error
+        }
+    }
+
+    func cachedItems(_ suffix: String) -> [PlexMetadata]? {
+        LibraryDiskCache.load(name: cacheName(suffix))
+    }
+
+    /// Fetches `path`, saves the response under `suffix`, and falls back to the saved copy if that fails.
+    func cachedList(_ path: String, _ query: [(String, String)] = [], suffix: String, preferCache: Bool = false) async throws -> [PlexMetadata] {
+        let name = cacheName(suffix)
+        if preferCache || !NetworkMonitor.isOnlineNow, let cached = LibraryDiskCache.load(name: name) { return cached }
+        do {
+            let data = try await rawGet(path, query)
+            let container = try JSONDecoder().decode(PlexContainer<PlexMetadataList>.self, from: data)
+            LibraryDiskCache.save([data], name: name)
+            return container.mediaContainer.metadata
+        } catch {
+            if let cached = LibraryDiskCache.load(name: name) { return cached }
+            throw error
+        }
+    }
+
+    func cachedChildren(_ id: String, preferCache: Bool = false) async throws -> [PlexMetadata] {
+        try await cachedList("/library/metadata/\(id)/children", suffix: "children-\(id)", preferCache: preferCache)
+    }
+
+    func cachedPlaylists(preferCache: Bool = false) async throws -> [PlexMetadata] {
+        try await cachedList("/playlists", [("playlistType", "audio")], suffix: "playlists", preferCache: preferCache)
+    }
+
+    func cachedPlaylistItems(_ id: String, preferCache: Bool = false) async throws -> [PlexMetadata] {
+        try await cachedList("/playlists/\(id)/items", suffix: "playlist-\(id)", preferCache: preferCache)
+    }
+
+    func cachedAllLeaves(_ id: String, preferCache: Bool = false) async throws -> [PlexMetadata] {
+        try await cachedList("/library/metadata/\(id)/allLeaves", suffix: "leaves-\(id)", preferCache: preferCache)
+    }
+
+    /// A single item saved from a library list, for opening offline.
+    func cachedLibraryName(section: String, type: MetadataType) -> String {
+        cacheName("\(section)-type\(type.rawValue)")
+    }
+
+    // MARK: Download quality
+
+    /// Server-converted MP3 of a track, for smaller downloads. Plex converts on the NAS, so it can be slow.
+    func transcodeURL(trackID: String, kbps: Int) -> URL {
+        url("/music/:/transcode/universal/start.mp3", [
+            ("path", "/library/metadata/\(trackID)"),
+            ("mediaIndex", "0"), ("partIndex", "0"),
+            ("protocol", "http"), ("directPlay", "0"), ("directStream", "0"),
+            ("audioCodec", "mp3"),
+            ("maxAudioBitrate", "\(kbps)"), ("musicBitrate", "\(kbps)"),
+        ])
+    }
+}

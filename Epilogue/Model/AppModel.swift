@@ -60,7 +60,9 @@ final class AppModel {
         libraryID = defaults.string(forKey: "plex.libraryID")
         libraryTitle = defaults.string(forKey: "plex.libraryTitle")
         phase = libraryID == nil ? .choosingLibrary : .ready
-        await reconnectIfNeeded()
+        if phase == .ready { loadCachedLibrary() }
+        music.loadCached()
+        if isOnline { await reconnectIfNeeded() }
         if phase == .ready { await refresh() } else { await loadSections() }
     }
 
@@ -73,6 +75,8 @@ final class AppModel {
     }
 
     func signOut() {
+        LibraryDiskCache.clear()
+        Task { await ImagePipeline.shared.clear() }
         Keychain.set(nil, for: "plex.accountToken")
         Keychain.set(nil, for: "plex.serverToken")
         for key in ["plex.server", "plex.libraryID", "plex.libraryTitle"] { defaults.removeObject(forKey: key) }
@@ -190,23 +194,51 @@ final class AppModel {
 
     // MARK: - Library data
 
+    /// True when the device has a network connection.
+    var isOnline: Bool { NetworkMonitor.shared.isOnline }
+
+    /// Shows the last saved copy of the library immediately, with no network needed.
+    func loadCachedLibrary() {
+        guard let server, let libraryID, albums.isEmpty else { return }
+        guard let cachedAlbums = server.cachedItems("\(libraryID)-type\(MetadataType.album.rawValue)"),
+              let cachedArtists = server.cachedItems("\(libraryID)-type\(MetadataType.artist.rawValue)") else { return }
+        apply(albums: cachedAlbums, artists: cachedArtists)
+    }
+
+    private func apply(albums newAlbums: [PlexMetadata], artists newArtists: [PlexMetadata]) {
+        albums = newAlbums
+        authors = newArtists.map(Author.init(plex:)).sorted {
+            $0.sortName.localizedStandardCompare($1.sortName) == .orderedAscending
+        }
+        rebuildBooks()
+        updateWidgets()
+    }
+
     func refresh() async {
         guard let server, let libraryID else { return }
+        if !isOnline {
+            loadCachedLibrary()
+            return
+        }
         isRefreshing = true
         defer { isRefreshing = false }
         do {
-            async let albumRequest = server.items(section: libraryID, type: .album)
-            async let artistRequest = server.items(section: libraryID, type: .artist)
+            async let albumRequest = server.cachedLibraryItems(section: libraryID, type: .album)
+            async let artistRequest = server.cachedLibraryItems(section: libraryID, type: .artist)
             let (newAlbums, newArtists) = try await (albumRequest, artistRequest)
-            albums = newAlbums
-            authors = newArtists.map(Author.init(plex:)).sorted {
-                $0.sortName.localizedStandardCompare($1.sortName) == .orderedAscending
-            }
-            rebuildBooks()
-            updateWidgets()
+            apply(albums: newAlbums, artists: newArtists)
+            prefetchCovers()
         } catch {
             if books.isEmpty { errorMessage = error.localizedDescription }
         }
+    }
+
+    /// Saves every cover and author picture to disk in the background, so browsing works offline.
+    func prefetchCovers() {
+        guard let server else { return }
+        let urls = books.compactMap { server.imageURL($0.thumb, size: 400) }
+            + authors.compactMap { server.imageURL($0.thumb, size: 160) }
+        Task.detached(priority: .utility) { await ImagePipeline.shared.prefetch(urls) }
     }
 
     /// Publishes the shelf shown by Home Screen and Lock Screen widgets.
@@ -236,7 +268,7 @@ final class AppModel {
 
     /// Reloads one book with its full metadata (list responses truncate tags).
     func reloadBook(_ id: String) async {
-        guard let server, let fresh = try? await server.metadata(id) else { return }
+        guard isOnline, let server, let fresh = try? await server.metadata(id) else { return }
         if let index = albums.firstIndex(where: { $0.ratingKey == id }) {
             albums[index] = fresh
         } else {
@@ -340,9 +372,10 @@ final class AppModel {
 
     // MARK: - Playback support
 
-    func tracks(for book: Book) async throws -> [PlexMetadata] {
+    /// Chapters/tracks of a book. Saved copies are used when offline, or when `preferCache` is set.
+    func tracks(for book: Book, preferCache: Bool = false) async throws -> [PlexMetadata] {
         guard let server else { throw PlexError.notSignedIn }
-        return try await server.children(book.id)
+        return try await server.cachedChildren(book.id, preferCache: preferCache)
             .filter { $0.part != nil }
             .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
     }

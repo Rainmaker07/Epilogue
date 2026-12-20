@@ -196,6 +196,7 @@ struct MusicDownloadButton: View {
     let title: String
     let load: () async throws -> [PlexMetadata]
     @Environment(AppModel.self) private var model
+    @AppStorage("music.downloadQuality") private var quality = 0
 
     var body: some View {
         Button {
@@ -204,7 +205,7 @@ struct MusicDownloadButton: View {
             case .downloading: model.downloads.cancel(key)
             default:
                 guard let server = model.server else { return }
-                Task { await model.downloads.download(key: key, title: title, server: server, loadTracks: load) }
+                Task { await model.downloads.download(key: key, title: title, server: server, quality: quality, loadTracks: load) }
             }
         } label: {
             Group {

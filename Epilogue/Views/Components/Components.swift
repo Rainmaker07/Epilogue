@@ -1,27 +1,131 @@
 import AVKit
 import SwiftUI
+import CryptoKit
 import UIKit
 
 // MARK: - Images
 
+/// Loads images through memory, then a persistent disk cache, then the network. Pictures that have been seen once stay available offline.
 actor ImagePipeline {
     static let shared = ImagePipeline()
+    static let enabledKey = "cache.images"
+    static let sizeCap: Int64 = 2 << 30
+    private static let buckets = [256, 512, 1024]
+
     private let cache = NSCache<NSURL, UIImage>()
     private var inflight: [URL: Task<UIImage?, Never>] = [:]
+    private let folder: URL
+
+    init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Epilogue/Images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        folder = base
+    }
+
+    private var diskEnabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
+
+    /// Identity of a picture independent of host, token and size.
+    private func identity(_ url: URL) -> (id: String, width: Int)? {
+        guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let source = items.first(where: { $0.name == "url" })?.value else { return nil }
+        let width = Int(items.first(where: { $0.name == "width" })?.value ?? "") ?? 0
+        let digest = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
+        return (digest, width)
+    }
+
+    private func fileURL(_ id: String, _ width: Int) -> URL {
+        folder.appendingPathComponent("\(id)-\(width)")
+    }
 
     func image(for url: URL) async -> UIImage? {
         if let cached = cache.object(forKey: url as NSURL) { return cached }
         if let running = inflight[url] { return await running.value }
-        let task = Task<UIImage?, Never> {
-            guard let data = try? await PlexHTTP.send(URLRequest(url: url)),
-                  let image = UIImage(data: data) else { return nil }
-            return await image.byPreparingForDisplay() ?? image
-        }
+        let task = Task<UIImage?, Never> { await load(url) }
         inflight[url] = task
         let image = await task.value
         inflight[url] = nil
         if let image { cache.setObject(image, forKey: url as NSURL) }
         return image
+    }
+
+    private func load(_ url: URL) async -> UIImage? {
+        let key = identity(url)
+        if diskEnabled, let key, let image = readDisk(key.id, key.width) { return image }
+        if NetworkMonitor.isOnlineNow {
+            if let data = try? await PlexHTTP.send(URLRequest(url: url)), let image = UIImage(data: data) {
+                if diskEnabled, let key { writeDisk(data, key.id, key.width) }
+                return await image.byPreparingForDisplay() ?? image
+            }
+        }
+        // Offline or failed: any size of the same picture is better than none.
+        if diskEnabled, let key {
+            for width in Self.buckets where width != key.width {
+                if let image = readDisk(key.id, width) { return image }
+            }
+        }
+        return nil
+    }
+
+    private func readDisk(_ id: String, _ width: Int) -> UIImage? {
+        let file = fileURL(id, width)
+        guard let data = try? Data(contentsOf: file), let image = UIImage(data: data) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        return image
+    }
+
+    private func writeDisk(_ data: Data, _ id: String, _ width: Int) {
+        try? data.write(to: fileURL(id, width), options: .atomic)
+    }
+
+    func isCached(_ url: URL) -> Bool {
+        guard let key = identity(url) else { return false }
+        return FileManager.default.fileExists(atPath: fileURL(key.id, key.width).path)
+    }
+
+    /// Downloads pictures ahead of time, a few at a time, so they're there offline.
+    func prefetch(_ urls: [URL]) async {
+        guard diskEnabled else { return }
+        let pending = urls.filter { !isCached($0) }
+        var iterator = pending.makeIterator()
+        await withTaskGroup(of: Void.self) { group in
+            func next() {
+                guard NetworkMonitor.isOnlineNow, let url = iterator.next() else { return }
+                group.addTask { _ = await ImagePipeline.shared.image(for: url) }
+            }
+            for _ in 0..<4 { next() }
+            while await group.next() != nil { next() }
+        }
+        trim()
+    }
+
+    // MARK: Size management
+
+    func byteCount() -> Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    func trim() {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
+        var entries = files.map { file -> (URL, Int64, Date) in
+            let values = try? file.resourceValues(forKeys: Set(keys))
+            return (file, Int64(values?.fileSize ?? 0), values?.contentModificationDate ?? .distantPast)
+        }
+        var total = entries.reduce(0) { $0 + $1.1 }
+        guard total > Self.sizeCap else { return }
+        entries.sort { $0.2 < $1.2 }
+        for entry in entries where total > Self.sizeCap * 9 / 10 {
+            try? FileManager.default.removeItem(at: entry.0)
+            total -= entry.1
+        }
+    }
+
+    func clear() {
+        cache.removeAllObjects()
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 }
 
@@ -303,5 +407,20 @@ struct RouteDestination: View {
 extension View {
     func withRoutes() -> some View {
         navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+    }
+}
+
+
+/// Shown at the top of a screen while there is no connection.
+struct OfflineBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if !model.isOnline {
+            Label("Offline — showing your saved library", systemImage: "icloud.slash")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+        }
     }
 }

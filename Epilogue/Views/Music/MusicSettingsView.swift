@@ -6,6 +6,8 @@ struct MusicSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("music.crossfade") private var crossfade: Double = 0
     @AppStorage("music.leveling") private var leveling = true
+    @AppStorage("music.downloadQuality") private var downloadQuality = 0
+    @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
     @State private var changingLibrary = false
 
     var body: some View {
@@ -35,6 +37,21 @@ struct MusicSettingsView: View {
                     Text("Playback")
                 } footer: {
                     Text("With crossfade off, songs play gaplessly. Volume leveling evens out loudness using Plex's loudness analysis, so quiet and loud albums sound alike. Music always streams the original file, with no conversion.")
+                }
+
+                Section {
+                    Picker("Download quality", selection: $downloadQuality) {
+                        Text("Original").tag(0)
+                        Text("MP3 320 kbps").tag(320)
+                        Text("MP3 192 kbps").tag(192)
+                        Text("MP3 128 kbps").tag(128)
+                        Text("MP3 96 kbps").tag(96)
+                    }
+                    Toggle("Save artwork for offline", isOn: $saveImages)
+                } header: {
+                    Text("Offline")
+                } footer: {
+                    Text("Original keeps the file exactly as it is. Lower qualities are converted by your Plex server while downloading, which can be slow on a small NAS; if conversion isn't available the original is downloaded instead. Streaming always plays the original.")
                 }
 
                 LastFMSection()

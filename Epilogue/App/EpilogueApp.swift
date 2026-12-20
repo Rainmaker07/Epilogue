@@ -33,6 +33,13 @@ final class AppContext {
         music = MusicEngine(model: model)
         player.onActivate = { [weak music] in music?.deactivate() }
         music.onActivate = { [weak player] in player?.deactivate() }
+        // Keep the music queue in step across devices through iCloud.
+        model.cloud.attachQueue(
+            export: { [weak music] in MainActor.assumeIsolated { music?.exportQueue() } },
+            merge: { [weak music] data in MainActor.assumeIsolated { music?.mergeQueue(data) } }
+        )
+        music.onQueueChange = { [weak model] in model?.cloud.queueDidChange() }
+        _ = NetworkMonitor.shared
     }
 
     /// Safe to call repeatedly; the work isn't tied to any view's lifetime.
@@ -104,6 +111,7 @@ struct RootView: View {
             Task {
                 await model.reconnectIfNeeded()
                 await model.refresh()
+                if model.mode == .music { await model.music.refresh() }
             }
         }
     }

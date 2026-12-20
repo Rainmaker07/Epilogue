@@ -47,10 +47,14 @@ struct PlexServer: Hashable, Codable, Sendable {
         return URL(string: string) ?? baseURL
     }
 
+    /// Image sizes are rounded to a few buckets so each picture is downloaded and cached only a few times.
+    static func imageBucket(_ size: Int) -> Int { size <= 256 ? 256 : (size <= 512 ? 512 : 1024) }
+
     func imageURL(_ path: String?, size: Int) -> URL? {
         guard let path, !path.isEmpty else { return nil }
+        let bucket = Self.imageBucket(size)
         return url("/photo/:/transcode", [
-            ("width", "\(size)"), ("height", "\(size)"),
+            ("width", "\(bucket)"), ("height", "\(bucket)"),
             ("minSize", "1"), ("upscale", "1"), ("url", path),
         ])
     }
@@ -64,6 +68,10 @@ struct PlexServer: Hashable, Codable, Sendable {
 
     func get<T: Decodable>(_ path: String, _ query: [(String, String)] = []) async throws -> T {
         try await PlexHTTP.decode(T.self, PlexHTTP.request(url(path, query), token: token))
+    }
+
+    func rawGet(_ path: String, _ query: [(String, String)] = []) async throws -> Data {
+        try await PlexHTTP.send(PlexHTTP.request(url(path, query), token: token))
     }
 
     func send(_ method: String, _ path: String, _ query: [(String, String)] = [], body: Data? = nil, contentType: String? = nil) async throws {

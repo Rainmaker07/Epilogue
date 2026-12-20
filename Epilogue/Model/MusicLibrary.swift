@@ -58,18 +58,45 @@ final class MusicLibrary {
 
     // MARK: Loading
 
+    var isOnline: Bool { NetworkMonitor.shared.isOnline }
+
+    /// Shows the saved copy of the music library right away, with no network needed.
+    func loadCached() {
+        guard let server, let sectionID, albums.isEmpty else { return }
+        if let cachedAlbums = server.cachedItems("\(sectionID)-type\(MetadataType.album.rawValue)"),
+           let cachedArtists = server.cachedItems("\(sectionID)-type\(MetadataType.artist.rawValue)") {
+            albums = cachedAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
+            artists = cachedArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
+        }
+        if let cachedTracks = server.cachedItems("\(sectionID)-type\(MetadataType.track.rawValue)") {
+            tracks = cachedTracks.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
+            tracksLoaded = true
+        }
+        if let cachedPlaylists = server.cachedItems("playlists") {
+            playlists = cachedPlaylists.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+    }
+
     func loadIfNeeded() async {
         guard let sectionID, loadedSection != sectionID else { return }
+        loadCached()
         await refresh()
+    }
+
+    /// Songs of an album from the saved song list, used when the album page itself was never saved.
+    func tracks(inAlbum id: String) -> [PlexMetadata] {
+        tracks.filter { $0.parentRatingKey == id }
     }
 
     func refresh() async {
         guard let server, let sectionID else { return }
+        loadCached()
+        guard isOnline else { loadedSection = sectionID; return }
         isLoading = true
         defer { isLoading = false }
         do {
-            async let albumRequest = server.allItems(section: sectionID, type: .album)
-            async let artistRequest = server.allItems(section: sectionID, type: .artist)
+            async let albumRequest = server.cachedLibraryItems(section: sectionID, type: .album)
+            async let artistRequest = server.cachedLibraryItems(section: sectionID, type: .artist)
             let (newAlbums, newArtists) = try await (albumRequest, artistRequest)
             albums = newAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             artists = newArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
@@ -78,6 +105,18 @@ final class MusicLibrary {
             if albums.isEmpty { errorMessage = error.localizedDescription }
         }
         await loadPlaylists()
+        prefetchCovers()
+        // Keep the song list saved too, so every album can be opened offline.
+        tracksLoaded = false
+        Task { await loadTracks() }
+    }
+
+    func prefetchCovers() {
+        guard let server else { return }
+        let urls = albums.compactMap { server.imageURL($0.thumb, size: 400) }
+            + artists.compactMap { server.imageURL($0.thumb, size: 160) }
+            + playlists.compactMap { server.imageURL($0.composite, size: 400) }
+        Task.detached(priority: .utility) { await ImagePipeline.shared.prefetch(urls) }
     }
 
     private func sortKey(_ item: PlexMetadata) -> String {
@@ -89,7 +128,7 @@ final class MusicLibrary {
         isLoadingTracks = true
         defer { isLoadingTracks = false }
         do {
-            let all = try await server.allItems(section: sectionID, type: .track)
+            let all = try await server.cachedLibraryItems(section: sectionID, type: .track)
             tracks = all.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
             tracksLoaded = true
         } catch {
@@ -99,7 +138,7 @@ final class MusicLibrary {
 
     func loadPlaylists() async {
         guard let server else { return }
-        if let list = try? await server.audioPlaylists() {
+        if let list = try? await server.cachedPlaylists() {
             playlists = list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
     }

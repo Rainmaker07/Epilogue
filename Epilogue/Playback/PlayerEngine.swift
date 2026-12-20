@@ -246,7 +246,9 @@ final class PlayerEngine {
     private func loadSingleFileChapters(trackID: String) async {
         let token = generation
         var found: [Chapter] = []
-        if let server, let meta = try? await server.metadata(trackID, includeChapters: true) {
+        if let server, let meta = try? await server.cachedList(
+            "/library/metadata/\(trackID)", [("includeChapters", "1")], suffix: "chapters-\(trackID)"
+        ).first {
             for (index, chapter) in meta.chapters.enumerated() {
                 guard let start = chapter.startTimeOffset, let end = chapter.endTimeOffset, end > start else { continue }
                 found.append(Chapter(

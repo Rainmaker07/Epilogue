@@ -66,3 +66,10 @@ In Xcode, pick your team on **both** targets (Epilogue and EpilogueWidgets) unde
 3. In GitHub → Settings → Secrets and variables → Actions, add:
    * Variables: `APPLE_TEAM_ID` (10 characters) and `BUNDLE_ID`
    * Secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8` (the full contents of the `.p8` file)
+
+
+## Offline browsing, download quality and queue sync
+
+- **Offline browsing:** library lists, album/book pages, playlists and artwork are saved on the device the first time they load, so the whole collection can be browsed with no connection. Playing offline needs a download. Manage it in Settings → Offline Browsing.
+- **Download quality (music):** Music Settings → Offline. Original, or MP3 at 320/192/128/96 kbps converted by your Plex server while downloading (can be slow on a small NAS; falls back to the original file if conversion isn't available). Audiobooks always download the original.
+- **Queue sync:** the music queue (current song, position, shuffle/repeat) syncs through iCloud, so you can pick up on another device. A device that is playing is never interrupted.

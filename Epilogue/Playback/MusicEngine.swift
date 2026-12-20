@@ -36,6 +36,12 @@ final class MusicEngine {
     @ObservationIgnored private var listened: TimeInterval = 0
     @ObservationIgnored private var startedAt = Date()
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var queueUpdated: Date?
+    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var syncCounter = 0.0
+    /// Called (debounced) when the queue changes, so it can be synced to other devices.
+    @ObservationIgnored var onQueueChange: (() -> Void)?
 
     static var crossfadeSeconds: Double { UserDefaults.standard.double(forKey: "music.crossfade") }
     static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "music.leveling") as? Bool ?? true }
@@ -46,6 +52,7 @@ final class MusicEngine {
         repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "music.repeat") ?? "") ?? .off
         configureRemoteCommands()
         observeNotifications()
+        if let saved = AppFiles.load(MusicQueueSnapshot.self, from: Self.queueFile) { restore(saved) }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -140,12 +147,18 @@ final class MusicEngine {
         lyrics = nil
         artwork = nil
         if isActive { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
+        queueChanged()
     }
 
     // MARK: - Transport
 
     func play() {
         guard current != nil else { return }
+        if currentItem == nil {
+            // A queue restored from this or another device: start it from the saved spot.
+            load(at: index, autoplay: true, startAt: position)
+            return
+        }
         activate()
         player.play()
         if fading { idle.play() }
@@ -158,6 +171,7 @@ final class MusicEngine {
         players.forEach { $0.pause() }
         isPlaying = false
         updateNowPlaying()
+        queueChanged()
     }
 
     func togglePlayPause() { isPlaying ? pause() : play() }
@@ -221,7 +235,7 @@ final class MusicEngine {
 
     // MARK: - Loading and gapless / crossfade
 
-    private func load(at newIndex: Int, autoplay: Bool) {
+    private func load(at newIndex: Int, autoplay: Bool, startAt: TimeInterval = 0) {
         guard queue.indices.contains(newIndex) else { return }
         finishCurrentTrack()
         cancelFade()
@@ -238,7 +252,10 @@ final class MusicEngine {
         currentItem = item
         player.volume = volume(for: track)
         player.insert(item, after: nil)
-        position = 0
+        position = max(0, startAt)
+        if startAt > 1 {
+            player.seek(to: CMTime(seconds: startAt, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
         listened = 0
         startedAt = Date()
         prepareNext()
@@ -277,6 +294,8 @@ final class MusicEngine {
 
     /// Queues the following song so it starts without a gap (or waits on the second player for a crossfade).
     private func prepareNext() {
+        queueChanged()
+        guard currentItem != nil else { return }
         if let nextItem, player.items().contains(nextItem) { player.remove(nextItem) }
         idle.pause()
         idle.removeAllItems()
@@ -391,6 +410,8 @@ final class MusicEngine {
         if time.isFinite { position = time }
         isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate && isPlaying
         guard isPlaying else { return }
+        syncCounter += 0.5
+        if syncCounter >= 30 { syncCounter = 0; queueChanged() }
         listened += 0.5
         let fade = min(Self.crossfadeSeconds, duration / 3)
         if fade > 0, !fading, nextOnIdle, nextItem != nil, duration > 0, duration - position <= fade, position > 1 {
@@ -458,6 +479,75 @@ final class MusicEngine {
             guard self.current?.id == id else { return }
             self.lyrics = parsed
         }
+    }
+
+    // MARK: - Queue sync
+
+    private static let queueFile = "music-queue.json"
+
+    private func queueChanged() {
+        guard !restoring else { return }
+        queueUpdated = Date()
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            self.persistQueue()
+            self.onQueueChange?()
+        }
+    }
+
+    private func persistQueue() {
+        if let snapshot = snapshot() { AppFiles.save(snapshot, to: Self.queueFile) }
+    }
+
+    /// The queue around the current song, for saving and for other devices.
+    func snapshot() -> MusicQueueSnapshot? {
+        guard let updated = queueUpdated else { return nil }
+        let low = max(0, min(index - 3, queue.count))
+        let high = min(queue.count, max(low, index + 100))
+        return MusicQueueSnapshot(
+            updated: updated, device: StatsStore.deviceID,
+            tracks: queue[low..<high].map(\.track), index: max(0, index - low),
+            position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, playing: isPlaying
+        )
+    }
+
+    func exportQueue() -> Data? {
+        snapshot().flatMap { try? JSONEncoder().encode($0) }
+    }
+
+    /// Adopts a queue from another device, unless this device is playing or has a newer one.
+    func mergeQueue(_ data: Data) {
+        guard let remote = try? JSONDecoder().decode(MusicQueueSnapshot.self, from: data),
+              remote.device != StatsStore.deviceID, !isPlaying,
+              remote.updated > (queueUpdated ?? .distantPast) else { return }
+        restore(remote)
+        persistQueue()
+    }
+
+    /// Sets up the queue state (no audio is loaded) so it can be resumed with play.
+    private func restore(_ snapshot: MusicQueueSnapshot) {
+        restoring = true
+        defer { restoring = false }
+        generation += 1
+        cancelFade()
+        players.forEach { $0.pause(); $0.removeAllItems() }
+        currentItem = nil
+        nextItem = nil
+        nextIndex = nil
+        isPlaying = false
+        queue = snapshot.tracks.map { QueueEntry(track: $0) }
+        original = queue
+        index = queue.indices.contains(snapshot.index) ? snapshot.index : 0
+        position = queue.isEmpty ? 0 : snapshot.position
+        shuffle = snapshot.shuffle
+        repeatMode = RepeatMode(rawValue: snapshot.repeatMode) ?? .off
+        UserDefaults.standard.set(shuffle, forKey: "music.shuffle")
+        UserDefaults.standard.set(repeatMode.rawValue, forKey: "music.repeat")
+        queueUpdated = snapshot.updated
+        lyrics = nil
+        artwork = nil
     }
 
     // MARK: - System integration
