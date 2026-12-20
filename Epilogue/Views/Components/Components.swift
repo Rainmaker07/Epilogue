@@ -401,6 +401,7 @@ struct RouteDestination: View {
         case .genre(let name): FilteredBooksView(title: name, filter: .genre(name))
         case .narrator(let name): FilteredBooksView(title: name, filter: .narrator(name))
         case .homeList(let section): HomeListView(section: section)
+        case .bookPlaylist(let name): SeriesDetailView(name: name, playlist: true)
         }
     }
 }

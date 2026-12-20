@@ -100,9 +100,11 @@ struct Author: Identifiable, Hashable {
 }
 
 struct SeriesGroup: Identifiable, Hashable {
-    var id: String { name }
+    var id: String { isPlaylist ? "playlist:\(name)" : name }
     let name: String
     let books: [Book]
+    /// True for a Plex playlist (as opposed to a series).
+    var isPlaylist = false
 }
 
 enum Route: Hashable {
@@ -113,4 +115,5 @@ enum Route: Hashable {
     case genre(String)
     case narrator(String)
     case homeList(HomeSection)
+    case bookPlaylist(String)
 }

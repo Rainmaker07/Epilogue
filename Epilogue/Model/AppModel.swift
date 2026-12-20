@@ -34,6 +34,7 @@ final class AppModel {
     @ObservationIgnored let cloud: CloudSync
     let indexer = MetadataIndexer()
     let home = HomeLayoutStore()
+    private(set) var playlistGroups: [SeriesGroup] = []
 
     @ObservationIgnored private var albums: [PlexMetadata] = []
     @ObservationIgnored private var accountToken: String?
@@ -63,7 +64,10 @@ final class AppModel {
         libraryID = defaults.string(forKey: "plex.libraryID")
         libraryTitle = defaults.string(forKey: "plex.libraryTitle")
         phase = libraryID == nil ? .choosingLibrary : .ready
-        if phase == .ready { loadCachedLibrary() }
+        if phase == .ready {
+            loadCachedLibrary()
+            Task { await loadPlaylistGroups(preferCache: true) }
+        }
         music.loadCached()
         if isOnline { await reconnectIfNeeded() }
         if phase == .ready { await refresh() } else { await loadSections() }
@@ -232,6 +236,7 @@ final class AppModel {
             apply(albums: newAlbums, artists: newArtists)
             prefetchCovers()
             indexer.refresh(model: self, force: false)
+            Task { await loadPlaylistGroups() }
         } catch {
             if books.isEmpty { errorMessage = error.localizedDescription }
         }
@@ -310,6 +315,29 @@ final class AppModel {
         Dictionary(grouping: books.filter { $0.series != nil }, by: { $0.series ?? "" })
             .map { SeriesGroup(name: $0.key, books: $0.value.sorted(by: Self.seriesOrder)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Plex audio playlists whose items are books from this library, in playlist order.
+    func loadPlaylistGroups(preferCache: Bool = false) async {
+        guard let server else { return }
+        let playlists = (try? await server.cachedPlaylists(preferCache: preferCache)) ?? []
+        var groups: [SeriesGroup] = []
+        for playlist in playlists {
+            let items = (try? await server.cachedPlaylistItems(playlist.ratingKey, preferCache: preferCache)) ?? []
+            var seen = Set<String>()
+            var ordered: [Book] = []
+            var matched = 0
+            for item in items {
+                guard let id = item.parentRatingKey, let match = book(id) else { continue }
+                matched += 1
+                if seen.insert(id).inserted { ordered.append(match) }
+            }
+            // Playlists of songs from the music library don't match any book and are left out.
+            if !ordered.isEmpty, matched * 2 >= items.count {
+                groups.append(SeriesGroup(name: playlist.title, books: ordered, isPlaylist: true))
+            }
+        }
+        playlistGroups = groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     func series(named name: String) -> SeriesGroup? {

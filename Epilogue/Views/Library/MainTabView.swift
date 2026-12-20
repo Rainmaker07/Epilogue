@@ -12,7 +12,7 @@ struct MainTabView: View {
             Tab("Listen Now", systemImage: "play.square.stack", value: AppTab.home) {
                 NavigationStack { HomeView().withRoutes() }
             }
-            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
+            Tab("Books", systemImage: "books.vertical", value: AppTab.library) {
                 NavigationStack { LibraryView().withRoutes() }
             }
             Tab("Authors", systemImage: "person.2", value: AppTab.authors) {

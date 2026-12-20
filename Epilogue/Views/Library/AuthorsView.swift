@@ -67,34 +67,61 @@ struct AuthorDetailView: View {
 }
 
 struct SeriesListView: View {
+    enum Source: String, CaseIterable, Identifiable {
+        case both = "Both", series = "Series", playlists = "Playlists"
+        var id: String { rawValue }
+    }
+
     @Environment(AppModel.self) private var model
+    @AppStorage("series.source") private var source: Source = .both
+
+    private var groups: [SeriesGroup] {
+        switch source {
+        case .series: return model.series
+        case .playlists: return model.playlistGroups
+        case .both: return (model.series + model.playlistGroups)
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
 
     var body: some View {
-        List(model.series) { group in
-            NavigationLink(value: Route.series(group.name)) {
-                HStack(spacing: 16) {
-                    StackedCovers(books: group.books)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(group.name).font(.headline)
-                        Text(group.books.count == 1 ? "1 book" : "\(group.books.count) books")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if let author = group.books.first?.author {
-                            Text(author).font(.caption).foregroundStyle(.tertiary)
+        let groups = groups
+        List {
+            Section {
+                Picker("Show", selection: $source) {
+                    ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+            }
+            ForEach(groups) { group in
+                NavigationLink(value: group.isPlaylist ? Route.bookPlaylist(group.name) : Route.series(group.name)) {
+                    HStack(spacing: 16) {
+                        StackedCovers(books: group.books)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.name).font(.headline)
+                            Text(group.books.count == 1 ? "1 book" : "\(group.books.count) books")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if group.isPlaylist {
+                                Label("Playlist", systemImage: "music.note.list").font(.caption).foregroundStyle(.tertiary)
+                            } else if let author = group.books.first?.author {
+                                Text(author).font(.caption).foregroundStyle(.tertiary)
+                            }
                         }
                     }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
             }
         }
         .listStyle(.plain)
         .navigationTitle("Series")
         .overlay {
-            if model.series.isEmpty {
+            if groups.isEmpty {
                 ContentUnavailableView(
-                    "No series yet",
+                    source == .playlists ? "No playlists" : "No series yet",
                     systemImage: "square.stack.3d.up",
-                    description: Text("Add a series name to a book in its editor, or put books in a Plex collection.")
+                    description: Text("Add a series name to a book in its editor, or put books in a Plex collection or playlist.")
                 )
             }
         }
@@ -121,13 +148,14 @@ struct StackedCovers: View {
 
 struct SeriesDetailView: View {
     let name: String
+    var playlist = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let group = model.series(named: name) {
+        if let group = playlist ? model.playlistGroups.first(where: { $0.name == name }) : model.series(named: name) {
             List(group.books) { book in
                 NavigationLink(value: Route.book(book.id)) {
-                    BookRow(book: book, leading: book.seriesIndex ?? "–")
+                    BookRow(book: book, leading: playlist ? nil : (book.seriesIndex ?? "–"))
                 }
                 .bookContextMenu(book)
             }
