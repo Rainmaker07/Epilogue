@@ -16,7 +16,7 @@ struct PlayerChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .tabBarMinimizeBehavior(.onScrollDown)
-            .tabViewBottomAccessory(isEnabled: music.current != nil || player.book != nil) {
+            .modifier(MiniPlayerAccessory(enabled: music.current != nil || player.book != nil) {
                 if music.current != nil, music.isActive || (model.mode == .music && !player.isActive) {
                     MusicMiniPlayer { presented = .music }
                         .matchedTransitionSource(id: "player", in: transition)
@@ -24,7 +24,7 @@ struct PlayerChrome: ViewModifier {
                     MiniPlayerView { presented = .book }
                         .matchedTransitionSource(id: "player", in: transition)
                 }
-            }
+            })
             .fullScreenCover(item: $presented) { kind in
                 switch kind {
                 case .book:
@@ -38,4 +38,18 @@ struct PlayerChrome: ViewModifier {
 
 extension View {
     func playerChrome() -> some View { modifier(PlayerChrome()) }
+}
+
+/// The bottom bar; hidden when nothing is loaded on iOS 26.1+ (26.0 always shows it).
+struct MiniPlayerAccessory<Accessory: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let accessory: () -> Accessory
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: enabled, content: accessory)
+        } else {
+            content.tabViewBottomAccessory(content: accessory)
+        }
+    }
 }
