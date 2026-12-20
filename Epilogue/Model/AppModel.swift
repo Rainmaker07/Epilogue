@@ -250,8 +250,9 @@ final class AppModel {
     /// Saves every cover and author picture to disk in the background, so browsing works offline.
     func prefetchCovers() {
         guard let server else { return }
-        let urls = books.compactMap { server.imageURL($0.thumb, size: 400) }
-            + authors.compactMap { server.imageURL($0.thumb, size: 160) }
+        // The largest size is saved: it serves every smaller one instantly, including the book page and player.
+        let urls = books.compactMap { server.imageURL($0.thumb, size: 1024) }
+            + authors.compactMap { server.imageURL($0.thumb, size: 512) }
         Task.detached(priority: .utility) { await ImagePipeline.shared.prefetch(urls) }
     }
 

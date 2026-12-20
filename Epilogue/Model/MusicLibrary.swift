@@ -124,9 +124,9 @@ final class MusicLibrary {
 
     func prefetchCovers() {
         guard let server else { return }
-        let urls = albums.compactMap { server.imageURL($0.thumb, size: 400) }
-            + artists.compactMap { server.imageURL($0.thumb, size: 160) }
-            + playlists.compactMap { server.imageURL($0.composite, size: 400) }
+        let urls = albums.compactMap { server.imageURL($0.thumb, size: 1024) }
+            + artists.compactMap { server.imageURL($0.thumb, size: 512) }
+            + playlists.compactMap { server.imageURL($0.composite, size: 1024) }
         Task.detached(priority: .utility) { await ImagePipeline.shared.prefetch(urls) }
     }
 

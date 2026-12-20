@@ -9,7 +9,7 @@ import UIKit
 actor ImagePipeline {
     static let shared = ImagePipeline()
     static let enabledKey = "cache.images"
-    static let sizeCap: Int64 = 2 << 30
+    static let sizeCap: Int64 = 8 << 30
     private static let buckets = [256, 512, 1024]
 
     private let cache = NSCache<NSURL, UIImage>()
@@ -17,6 +17,8 @@ actor ImagePipeline {
     private let folder: URL
 
     init() {
+        cache.countLimit = 400
+        cache.totalCostLimit = 200 << 20
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Epilogue/Images", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -45,14 +47,21 @@ actor ImagePipeline {
         inflight[url] = task
         let image = await task.value
         inflight[url] = nil
-        if let image { cache.setObject(image, forKey: url as NSURL) }
+        if let image { cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height * 4)) }
         return image
     }
 
     private func load(_ url: URL) async -> UIImage? {
         let key = identity(url)
-        if diskEnabled, let key, let image = readDisk(key.id, key.width) {
-            return await image.byPreparingForDisplay() ?? image
+        if diskEnabled, let key {
+            if let image = readDisk(key.id, key.width) { return await image.byPreparingForDisplay() ?? image }
+            // A bigger copy of the same picture is already on disk: use it right away, scaled down. No waiting.
+            for width in Self.buckets where width > key.width {
+                if let image = readDisk(key.id, width) {
+                    let side = CGFloat(max(key.width, 1))
+                    return await image.byPreparingThumbnail(ofSize: CGSize(width: side, height: side)) ?? image
+                }
+            }
         }
         if NetworkMonitor.isOnlineNow {
             if let data = try? await PlexHTTP.send(URLRequest(url: url)), let image = UIImage(data: data) {
@@ -62,7 +71,7 @@ actor ImagePipeline {
         }
         // Offline or failed: any size of the same picture is better than none.
         if diskEnabled, let key {
-            for width in Self.buckets where width != key.width {
+            for width in Self.buckets where width < key.width {
                 if let image = readDisk(key.id, width) { return await image.byPreparingForDisplay() ?? image }
             }
         }
@@ -85,6 +94,14 @@ actor ImagePipeline {
         return FileManager.default.fileExists(atPath: fileURL(key.id, key.width).path)
     }
 
+    /// Saves a picture to disk without decoding it (used for ahead-of-time downloads).
+    func fetchToDisk(_ url: URL) async {
+        guard let key = identity(url), NetworkMonitor.isOnlineNow, !isCached(url) else { return }
+        if let data = try? await PlexHTTP.send(URLRequest(url: url)), UIImage(data: data) != nil {
+            writeDisk(data, key.id, key.width)
+        }
+    }
+
     /// Downloads pictures ahead of time, a few at a time, so they're there offline.
     func prefetch(_ urls: [URL]) async {
         guard diskEnabled else { return }
@@ -93,9 +110,9 @@ actor ImagePipeline {
         await withTaskGroup(of: Void.self) { group in
             func next() {
                 guard NetworkMonitor.isOnlineNow, let url = iterator.next() else { return }
-                group.addTask { _ = await ImagePipeline.shared.image(for: url) }
+                group.addTask { await ImagePipeline.shared.fetchToDisk(url) }
             }
-            for _ in 0..<4 { next() }
+            for _ in 0..<6 { next() }
             while await group.next() != nil { next() }
         }
         trim()
