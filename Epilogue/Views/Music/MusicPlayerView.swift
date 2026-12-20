@@ -44,7 +44,7 @@ struct MusicPlayerView: View {
 
     var body: some View {
         ZStack {
-            ArtworkBackdrop(url: model.imageURL(music.current?.thumb, size: 300), dim: 0.5)
+            ArtworkBackdrop(url: model.imageURL(music.current?.thumb, size: 300), dim: 0.62)
             if let track = music.current {
                 content(track)
             }
@@ -64,25 +64,24 @@ struct MusicPlayerView: View {
         VStack(spacing: 0) {
             topBar(track)
             Spacer(minLength: 16)
-            CoverView(url: model.imageURL(track.thumb, size: 1024), title: track.title, cornerRadius: 16)
-                .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
-                .scaleEffect(music.isPlaying ? 1 : 0.9)
+            CoverView(url: model.imageURL(track.thumb, size: 1024), title: track.title, cornerRadius: 8)
+                .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
+                .scaleEffect(music.isPlaying ? 1 : 0.92)
                 .animation(.spring(response: 0.45, dampingFraction: 0.75), value: music.isPlaying)
-                .padding(.horizontal, 30)
-            Spacer(minLength: 20)
+            Spacer(minLength: 28)
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(track.title).font(.system(.title2, design: .serif).weight(.bold)).lineLimit(2)
+                    Text(track.title).font(.title.weight(.bold)).lineLimit(2).minimumScaleFactor(0.8)
                     Text(track.artist).font(.title3).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 }
                 Spacer()
                 HeartButton(id: track.id, rating: track.rating)
-                    .font(.title2)
+                    .font(.system(size: 30))
                     .foregroundStyle(.white)
             }
-            scrubber(track).padding(.top, 14)
-            transport.padding(.top, 18)
-            Spacer(minLength: 18)
+            scrubber(track).padding(.top, 18)
+            transport.padding(.top, 10)
+            Spacer(minLength: 24)
             bottomBar
         }
         .padding(.horizontal, 22)
@@ -92,15 +91,10 @@ struct MusicPlayerView: View {
     private func topBar(_ track: MusicTrack) -> some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.headline).frame(width: 40, height: 40)
+                Image(systemName: "chevron.down").font(.title2.weight(.semibold)).frame(width: 44, height: 44)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
             Spacer()
-            VStack(spacing: 2) {
-                Text("PLAYING FROM").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
-                Text(track.album.nonEmpty ?? "Library").font(.caption.weight(.semibold)).lineLimit(1)
-            }
+            Text(track.album.nonEmpty ?? track.artist).font(.headline).lineLimit(1)
             Spacer()
             Menu {
                 Button { showPlaylists = true } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
@@ -108,10 +102,10 @@ struct MusicPlayerView: View {
                 Divider()
                 Button(role: .destructive) { music.stop() } label: { Label("Stop Playback", systemImage: "stop.fill") }
             } label: {
-                Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 40)
-                    .glassEffect(.regular.interactive(), in: Circle())
+                Image(systemName: "ellipsis").font(.title2.weight(.semibold)).frame(width: 44, height: 44)
             }
         }
+        .buttonStyle(.plain)
         .padding(.top, 8)
     }
 
@@ -122,10 +116,10 @@ struct MusicPlayerView: View {
         return VStack(spacing: 8) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.22))
+                    Capsule().fill(.white.opacity(0.25))
                     Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
                 }
-                .frame(height: scrub == nil ? 6 : 12)
+                .frame(height: scrub == nil ? 4 : 10)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(
@@ -156,24 +150,24 @@ struct MusicPlayerView: View {
                     .foregroundStyle(music.shuffle ? Color.accentColor : .white.opacity(0.7))
             }
             Spacer()
-            Button { music.previous() } label: { Image(systemName: "backward.fill").font(.title) }
+            Button { music.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 34)) }
             Spacer()
             Button { music.togglePlayPause() } label: {
                 ZStack {
                     if music.isBuffering {
-                        ProgressView().tint(.white).controlSize(.large)
+                        ProgressView().tint(.black).controlSize(.large)
                     } else {
                         Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 38))
+                            .font(.system(size: 34))
+                            .foregroundStyle(.black)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 86, height: 86)
+                .frame(width: 84, height: 84)
+                .background(Circle().fill(.white))
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
             Spacer()
-            Button { music.next() } label: { Image(systemName: "forward.fill").font(.title) }
+            Button { music.next() } label: { Image(systemName: "forward.fill").font(.system(size: 34)) }
             Spacer()
             Button { music.cycleRepeat() } label: {
                 Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat").font(.title3)
@@ -185,24 +179,17 @@ struct MusicPlayerView: View {
     }
 
     private var bottomBar: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                Button { showLyrics = true } label: {
-                    Image(systemName: "quote.bubble").frame(width: 56, height: 44)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                AirPlayButton()
-                    .frame(width: 56, height: 44)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                Button { showQueue = true } label: {
-                    Image(systemName: "list.bullet").frame(width: 56, height: 44)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Capsule())
-            }
+        HStack {
+            Button { showLyrics = true } label: { Image(systemName: "quote.bubble") }
+            Spacer()
+            AirPlayButton().frame(width: 32, height: 32)
+            Spacer()
+            Button { showQueue = true } label: { Image(systemName: "list.bullet") }
         }
-        .font(.headline)
+        .buttonStyle(.plain)
+        .font(.title2)
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 4)
     }
 }
 
