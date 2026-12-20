@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct SettingsView: View {
+    /// True when shown as a tab (no Done button).
+    var embedded = false
     @Environment(AppModel.self) private var model
     @Environment(PlayerEngine.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -136,7 +138,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if !embedded { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             }
             .onChange(of: iCloudSync) { if iCloudSync { model.cloud.syncNow() } }
             .onChange(of: skipBack) { player.refreshRemoteSkipIntervals() }

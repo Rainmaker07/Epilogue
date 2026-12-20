@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, library, authors, series, search
+    case home, library, authors, series, settings
 }
 
 struct MainTabView: View {
@@ -9,7 +9,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Listen Now", systemImage: "play.square.stack", value: AppTab.home) {
+            Tab("Home", systemImage: "house", value: AppTab.home) {
                 NavigationStack { HomeView().withRoutes() }
             }
             Tab("Books", systemImage: "books.vertical", value: AppTab.library) {
@@ -21,8 +21,8 @@ struct MainTabView: View {
             Tab("Series", systemImage: "square.stack.3d.up", value: AppTab.series) {
                 NavigationStack { SeriesListView().withRoutes() }
             }
-            Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
-                NavigationStack { SearchView().withRoutes() }
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+                SettingsView(embedded: true)
             }
         }
         .playerChrome()
