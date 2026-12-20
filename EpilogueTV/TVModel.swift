@@ -1,6 +1,14 @@
 import Foundation
 import Observation
 
+/// A set of audiobooks: a series, an author, or a Plex playlist.
+struct TVGroup: Identifiable, Hashable {
+    let name: String
+    let books: [PlexMetadata]
+    var isPlaylist = false
+    var id: String { (isPlaylist ? "p:" : "s:") + name }
+}
+
 /// Sign-in, server and library state for the Apple TV app. It only streams: nothing is downloaded.
 @MainActor @Observable
 final class TVModel {
@@ -17,6 +25,14 @@ final class TVModel {
     private(set) var books: [PlexMetadata] = []
     private(set) var musicAlbums: [PlexMetadata] = []
     private(set) var isLoading = false
+    private(set) var musicArtists: [PlexMetadata] = []
+    private(set) var songs: [PlexMetadata] = []
+    private(set) var bookPlaylists: [TVGroup] = []
+    private(set) var musicPlaylists: [PlexMetadata] = []
+    private(set) var fractions: [String: Double] = [:]
+    private(set) var readingList: [String] = UserDefaults.standard.stringArray(forKey: "tv.readingList") ?? []
+    private(set) var finishedOverrides: [String: Bool] = [:]
+    var tab = 0
 
     @ObservationIgnored private var accountToken: String?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -189,6 +205,10 @@ final class TVModel {
                 musicAlbums = items.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
             } else { ok = false }
         }
+        if let id = musicSectionID, let artists = try? await server.cachedLibraryItems(section: id, type: .artist) {
+            musicArtists = artists.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
+        }
+        Task { await loadProgress() }
         if !ok && books.isEmpty && musicAlbums.isEmpty { errorMessage = PlexError.noReachableConnection.localizedDescription }
         return ok
     }
@@ -212,4 +232,141 @@ final class TVModel {
     }
 
     func imageURL(_ path: String?, size: Int = 400) -> URL? { server?.imageURL(path, size: size) }
+
+    // MARK: Groups (series, authors, playlists)
+
+    var series: [TVGroup] {
+        var map: [String: [PlexMetadata]] = [:]
+        for book in books { if let name = book.collections.first?.tag, !name.isEmpty { map[name, default: []].append(book) } }
+        return map.map { TVGroup(name: $0.key, books: $0.value.sorted { ($0.year ?? .max, $0.title) < ($1.year ?? .max, $1.title) }) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var authors: [TVGroup] {
+        var map: [String: [PlexMetadata]] = [:]
+        for book in books { map[book.parentTitle ?? "Unknown Author", default: []].append(book) }
+        return map.map { TVGroup(name: $0.key, books: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Audio playlists: those made of audiobooks become book playlists, the rest are music playlists.
+    func loadPlaylists() async {
+        guard let server else { return }
+        let lists = (try? await server.cachedPlaylists()) ?? []
+        let ids = Set(books.map(\.ratingKey))
+        var groups: [TVGroup] = []
+        var music: [PlexMetadata] = []
+        for list in lists {
+            let items = (try? await server.cachedPlaylistItems(list.ratingKey)) ?? []
+            var seen = Set<String>()
+            var ordered: [PlexMetadata] = []
+            var matched = 0
+            for item in items {
+                guard let id = item.parentRatingKey, ids.contains(id), let book = books.first(where: { $0.ratingKey == id }) else { continue }
+                matched += 1
+                if seen.insert(id).inserted { ordered.append(book) }
+            }
+            if !ordered.isEmpty, matched * 2 >= items.count {
+                groups.append(TVGroup(name: list.title, books: ordered, isPlaylist: true))
+            } else {
+                music.append(list)
+            }
+        }
+        bookPlaylists = groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        musicPlaylists = music.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    func loadSongs() async {
+        guard songs.isEmpty, let server, let id = musicSectionID else { return }
+        if let all = try? await server.cachedLibraryItems(section: id, type: .track) {
+            songs = all.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+    }
+
+    // MARK: Progress, finished, reading list
+
+    func isFinished(_ book: PlexMetadata) -> Bool {
+        if let override = finishedOverrides[book.ratingKey] { return override }
+        let total = book.leafCount ?? 0
+        return total > 0 && (book.viewedLeafCount ?? 0) >= total
+    }
+
+    /// 0...1 for a started, unfinished book; nil when untouched or finished.
+    func progress(for book: PlexMetadata) -> Double? {
+        if isFinished(book) { return nil }
+        if let value = fractions[book.ratingKey], value > 0.005 { return min(value, 0.995) }
+        let total = book.leafCount ?? 0
+        if total > 1, let viewed = book.viewedLeafCount, viewed > 0 { return Double(viewed) / Double(total) }
+        return nil
+    }
+
+    /// Plex's listening position for started single-file books (Plex only reports it on the file).
+    func loadProgress() async {
+        guard let server else { return }
+        let started = continueListening.prefix(24).filter { ($0.leafCount ?? 1) <= 1 }
+        await withTaskGroup(of: (String, Double)?.self) { group in
+            for book in started {
+                group.addTask {
+                    guard let tracks = try? await server.children(book.ratingKey), let track = tracks.first,
+                          let offset = track.viewOffset, track.seconds > 0 else { return nil }
+                    return (book.ratingKey, min(1, Double(offset) / 1000 / track.seconds))
+                }
+            }
+            for await result in group { if let result { fractions[result.0] = result.1 } }
+        }
+    }
+
+    func setFinished(_ book: PlexMetadata, _ finished: Bool) async {
+        guard let server else { return }
+        finishedOverrides[book.ratingKey] = finished
+        do {
+            if finished { try await server.scrobble(book.ratingKey) } else { try await server.unscrobble(book.ratingKey) }
+            if !finished { fractions[book.ratingKey] = nil }
+        } catch {
+            finishedOverrides[book.ratingKey] = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func isInReadingList(_ book: PlexMetadata) -> Bool { readingList.contains(book.ratingKey) }
+
+    func toggleReadingList(_ book: PlexMetadata) {
+        if let index = readingList.firstIndex(of: book.ratingKey) { readingList.remove(at: index) } else { readingList.append(book.ratingKey) }
+        defaults.set(readingList, forKey: "tv.readingList")
+    }
+
+    var readingListBooks: [PlexMetadata] { readingList.compactMap { id in books.first { $0.ratingKey == id } } }
+    var finishedBooks: [PlexMetadata] { books.filter { isFinished($0) } }
+
+    // MARK: Search
+
+    struct SearchResults {
+        var books: [PlexMetadata] = []
+        var albums: [PlexMetadata] = []
+        var artists: [PlexMetadata] = []
+        var songs: [PlexMetadata] = []
+        var isEmpty: Bool { books.isEmpty && albums.isEmpty && artists.isEmpty && songs.isEmpty }
+    }
+
+    func search(_ query: String) async -> SearchResults {
+        guard let server, query.trimmingCharacters(in: .whitespaces).count > 1,
+              let hubs = try? await server.search(query, section: nil) else { return SearchResults() }
+        let bookIDs = Set(books.map(\.ratingKey))
+        var result = SearchResults()
+        for hub in hubs {
+            for item in hub.metadata {
+                switch item.type {
+                case "album":
+                    if bookIDs.contains(item.ratingKey) || (item.librarySectionID != nil && item.librarySectionID == bookSectionID) { result.books.append(item) }
+                    else if item.librarySectionID == nil || item.librarySectionID == musicSectionID { result.albums.append(item) }
+                case "artist":
+                    if item.librarySectionID == musicSectionID { result.artists.append(item) }
+                case "track":
+                    if item.librarySectionID == nil || item.librarySectionID == musicSectionID { result.songs.append(item) }
+                default: break
+                }
+            }
+        }
+        return result
+    }
 }

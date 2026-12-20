@@ -122,6 +122,7 @@ struct TVMainView: View {
                 Tab("Home", systemImage: "house") { TVHomeTab() }
                 Tab("Audiobooks", systemImage: "books.vertical") { TVBooksTab() }
                 Tab("Music", systemImage: "music.note") { TVMusicTab() }
+                Tab("Search", systemImage: "magnifyingglass") { TVSearchTab() }
                 Tab("Settings", systemImage: "gearshape") { TVSettingsTab() }
             }
         }
@@ -169,6 +170,17 @@ struct TVCoverButton: View {
     var music = false
     @Environment(TVModel.self) private var model
 
+    /// Author, or the time left for a started book.
+    private var caption: String {
+        if !music, let progress = model.progress(for: item) {
+            if let ms = item.duration, ms > 0 {
+                return "\(TimeFormat.duration(Double(ms) / 1000 * (1 - progress))) left"
+            }
+            return "\(Int((1 - progress) * 100))% left"
+        }
+        return item.parentTitle ?? item.originalTitle ?? ""
+    }
+
     var body: some View {
         NavigationLink {
             if music { TVAlbumDetail(album: item) } else { TVBookDetail(book: item) }
@@ -176,8 +188,11 @@ struct TVCoverButton: View {
             VStack(alignment: .leading, spacing: 10) {
                 TVCover(url: model.imageURL(item.thumb), title: item.title)
                     .frame(width: 260, height: 260)
+                    .overlay(alignment: .topTrailing) {
+                        if !music, let progress = model.progress(for: item) { TVRing(progress: progress) }
+                    }
                 Text(item.title).font(.callout.weight(.semibold)).lineLimit(1)
-                Text(item.parentTitle ?? item.originalTitle ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: 260)
         }
@@ -210,56 +225,6 @@ struct TVHeroCard: View {
     }
 }
 
-struct TVHomeTab: View {
-    @Environment(TVModel.self) private var model
-
-    private var recentBooks: [PlexMetadata] {
-        Array(model.books.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }.prefix(15))
-    }
-    private var recentAlbums: [PlexMetadata] {
-        Array(model.musicAlbums.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }.prefix(15))
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 44) {
-                    if !model.continueListening.isEmpty {
-                        TVSectionTitle("Continue Listening")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 44) {
-                                ForEach(model.continueListening.prefix(6)) { TVHeroCard(item: $0) }
-                            }
-                            .padding(.horizontal, 60).padding(.vertical, 30)
-                        }
-                    }
-                    if !recentBooks.isEmpty {
-                        TVSectionTitle("Recently Added Audiobooks")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 40) { ForEach(recentBooks) { TVCoverButton(item: $0) } }
-                                .padding(.horizontal, 60).padding(.vertical, 20)
-                        }
-                    }
-                    if !recentAlbums.isEmpty {
-                        TVSectionTitle("Recently Added Music")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 40) { ForEach(recentAlbums) { TVCoverButton(item: $0, music: true) } }
-                                .padding(.horizontal, 60).padding(.vertical, 20)
-                        }
-                    }
-                }
-                .padding(.vertical, 40)
-            }
-            .overlay {
-                if model.books.isEmpty && model.musicAlbums.isEmpty {
-                    if model.isLoading { ProgressView().controlSize(.large) }
-                    else { ContentUnavailableView("Nothing here yet", systemImage: "house", description: Text("Choose your libraries in Settings.")) }
-                }
-            }
-        }
-    }
-}
-
 struct TVSectionTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
@@ -281,58 +246,6 @@ struct TVShelfGrid: View {
             .padding(60)
         }
         .overlay { if items.isEmpty { ContentUnavailableView(title, systemImage: "books.vertical", description: Text(emptyMessage)) } }
-    }
-}
-
-struct TVBooksTab: View {
-    @Environment(TVModel.self) private var model
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 40) {
-                    if !model.continueListening.isEmpty {
-                        TVSectionTitle("Continue Listening")
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 40) {
-                                ForEach(model.continueListening.prefix(15)) { TVCoverButton(item: $0) }
-                            }
-                            .padding(.horizontal, 60)
-                        }
-                    }
-                    TVSectionTitle("All Books")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
-                        ForEach(model.books) { TVCoverButton(item: $0) }
-                    }
-                    .padding(.horizontal, 60)
-                }
-                .padding(.vertical, 40)
-            }
-            .overlay {
-                if model.books.isEmpty {
-                    if model.isLoading { ProgressView().controlSize(.large) }
-                    else {
-                        ContentUnavailableView("No audiobooks", systemImage: "books.vertical",
-                                               description: Text(model.bookSectionID == nil ? "Choose an audiobook library in Settings." : "Nothing found in this library."))
-                    }
-                }
-            }
-            .navigationDestination(for: PlexMetadata.self) { TVBookDetail(book: $0) }
-        }
-    }
-}
-
-struct TVMusicTab: View {
-    @Environment(TVModel.self) private var model
-
-    var body: some View {
-        NavigationStack {
-            TVShelfGrid(
-                title: "No music", items: model.musicAlbums,
-                emptyMessage: model.musicSectionID == nil ? "Choose a music library in Settings." : "Nothing found in this library."
-            )
-            .navigationDestination(for: PlexMetadata.self) { TVAlbumDetail(album: $0) }
-        }
     }
 }
 
@@ -362,6 +275,16 @@ struct TVBookDetail: View {
                                 .font(.title3.weight(.semibold))
                         }
                         .disabled(tracks.isEmpty)
+                        HStack(spacing: 24) {
+                            Button { model.toggleReadingList(book) } label: {
+                                Label(model.isInReadingList(book) ? "Remove from Reading List" : "Reading List",
+                                      systemImage: model.isInReadingList(book) ? "bookmark.slash" : "bookmark")
+                            }
+                            Button { Task { await model.setFinished(book, !model.isFinished(book)) } } label: {
+                                Label(model.isFinished(book) ? "Mark as Unplayed" : "Mark as Finished",
+                                      systemImage: model.isFinished(book) ? "arrow.uturn.backward" : "checkmark.circle")
+                            }
+                        }
                     }
                 }
                 if fileChapters.count > 1 {
@@ -423,7 +346,7 @@ struct TVBookDetail: View {
                 for: $0, server: server,
                 title: tracks.count > 1 ? $0.title : book.title,
                 subtitle: tracks.count > 1 ? book.title : (book.parentTitle ?? ""),
-                thumb: book.thumb
+                thumb: book.thumb, isBook: true
             )
         }
         player.start(items, at: index, offset: offset, server: server)
@@ -488,6 +411,10 @@ struct TVAlbumDetail: View {
 
 struct TVNowPlayingView: View {
     @Environment(TVPlayer.self) private var player
+    @State private var showQueue = false
+    @State private var showLyrics = false
+
+    private var isBook: Bool { player.current?.isBook ?? false }
 
     var body: some View {
         ZStack {
@@ -503,7 +430,7 @@ struct TVNowPlayingView: View {
                 .frame(width: 620, height: 620)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 22) {
                     if let index = player.currentChapterIndex {
                         Text("CHAPTER \(index + 1) OF \(player.chapters.count)")
                             .font(.callout.weight(.bold)).foregroundStyle(.secondary)
@@ -532,11 +459,45 @@ struct TVNowPlayingView: View {
                         Button { player.next() } label: { Image(systemName: "forward.end.fill") }
                     }
                     .font(.title)
+                    HStack(spacing: 22) {
+                        if !isBook, let item = player.current {
+                            Button { player.toggleFavourite() } label: {
+                                Image(systemName: player.isFavourite(item) ? "heart.fill" : "heart")
+                            }
+                            Button { player.toggleShuffle() } label: {
+                                Image(systemName: "shuffle").foregroundStyle(player.shuffle ? TVTheme.cream : .secondary)
+                            }
+                            Button { player.cycleRepeat() } label: {
+                                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                                    .foregroundStyle(player.repeatMode == .off ? Color.secondary : TVTheme.cream)
+                            }
+                        }
+                        Button { player.cycleSpeed() } label: {
+                            Text(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))
+                        }
+                        Menu {
+                            Button("Off") { player.setSleep(nil) }
+                            Button("15 minutes") { player.setSleep(.minutes(15)) }
+                            Button("30 minutes") { player.setSleep(.minutes(30)) }
+                            Button("45 minutes") { player.setSleep(.minutes(45)) }
+                            Button("60 minutes") { player.setSleep(.minutes(60)) }
+                            Button(TVSleepOption.endOfChapter.label) { player.setSleep(.endOfChapter) }
+                        } label: {
+                            Image(systemName: player.sleepActive ? "moon.zzz.fill" : "moon.zzz")
+                        }
+                        Button { showQueue = true } label: { Image(systemName: "list.bullet") }
+                        if !isBook {
+                            Button { showLyrics = true } label: { Image(systemName: "quote.bubble") }
+                        }
+                    }
+                    .font(.title3)
                 }
             }
             .padding(80)
         }
         .onPlayPauseCommand { player.togglePlayPause() }
+        .sheet(isPresented: $showQueue) { TVQueueView() }
+        .sheet(isPresented: $showLyrics) { TVLyricsView() }
     }
 }
 
@@ -545,6 +506,7 @@ struct TVNowPlayingView: View {
 struct TVSettingsTab: View {
     @Environment(TVModel.self) private var model
     @Environment(TVPlayer.self) private var player
+    @AppStorage("tv.leveling") private var leveling = true
 
     var body: some View {
         NavigationStack {
@@ -554,6 +516,12 @@ struct TVSettingsTab: View {
                     Button("Change Server") { model.changeServer() }
                     Button("Change Libraries") { model.changeLibraries() }
                     Button("Refresh Library") { Task { await model.refresh() } }
+                }
+                Section("Home") {
+                    NavigationLink("Home Layout") { TVHomeCustomizeView() }
+                }
+                Section("Music") {
+                    Toggle("Volume leveling", isOn: $leveling)
                 }
                 Section {
                     Button("Sign Out", role: .destructive) {

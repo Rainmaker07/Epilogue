@@ -2,23 +2,26 @@
 
 Native Plex audiobook + music player. Targets: `Epilogue` (iOS), `EpilogueWidgets`, `EpilogueTV` (tvOS). Project is generated from `project.yml` (XcodeGen). No Swift compiler in the dev container; builds run on GitHub macOS runners.
 
-## Feature parity (standing rule)
+## Feature parity (standing rule, queue model)
 
-**iOS and tvOS always ship the same features.** Any feature, fix or design change is done for BOTH apps in the same run, unless the user says "exclude <platform>" for that run.
+Both apps must eventually have the same features, but updates are **iOS-first**:
 
-- Share code where possible (add files to the `EpilogueTV` `includes:` list in `project.yml`), otherwise implement the tvOS counterpart in `EpilogueTV/`.
-- tvOS adaptations are fine (focus engine, Siri Remote, no keyboard-heavy editing UI), but the capability must exist.
-- A feature may be skipped on a platform only if it is impossible there (see "Platform-impossible" below) or the user excluded it for the run. Say so explicitly in the reply.
-- At the end of every run, state in one line what changed on each platform, and list any gap left.
+- A normal update ("run", "testflight", any feature request) builds and changes **iOS only**.
+- Whenever a feature, fix or design change is made on iOS and tvOS does not get it in that run, append it to the **tvOS backlog** below (same commit as the iOS change).
+- When the user says **"run for ios and tvos"** (or asks for a tvOS update), implement the **entire tvOS backlog plus the new features of that run** on tvOS, empty the backlog, and report what was added.
+- The reverse also holds: anything new on tvOS only goes to an **iOS backlog**.
+- tvOS adaptations are fine (focus engine, Siri Remote, little keyboard use). Share code via the `includes:` list of `EpilogueTV` in `project.yml` where possible.
+- If the user says "exclude <platform>" for a run, that platform is skipped even if it has a backlog.
 
-### Platform-impossible (not gaps)
-Offline downloads and offline library cache storage on tvOS (no persistent storage), home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud queue sync UI. Metadata *editing* needs text entry: on tvOS it is deferred until the user decides how it should work.
+### Platform-impossible (never backlog)
+Offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
-### Known gaps (tvOS behind iOS), work through these
-Search; Series / Authors / Playlists browsing; music artists, songs and playlists tabs; queue screen (Up Next, reorder); lyrics; favourites and star ratings; shuffle / repeat; playback speed; sleep timer; mark finished / unplayed; Reading List; listening stats (pill, tiles); progress rings on covers and "time left"; customizable Home sections; filters, sorting, A-Z index in the book library; music download-free equivalents of EQ / volume leveling / crossfade.
+### tvOS backlog (iOS has it, tvOS does not yet)
+- Equalizer for music (needs an AVAudioEngine pipeline; tvOS has volume leveling only).
+- True crossfade between songs (needs a second player; tvOS plays gapless-less single AVPlayer).
 
-### Known gaps (iOS behind tvOS)
-None currently.
+### iOS backlog (tvOS has it, iOS does not yet)
+None.
 
 ## Builds and git
 - CI builds only when the head commit message has `[run]` (compile check) or `[testflight]` (compile + upload iOS and tvOS to TestFlight), or on manual dispatch.
