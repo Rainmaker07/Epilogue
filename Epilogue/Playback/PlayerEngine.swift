@@ -13,14 +13,6 @@ struct PlayableTrack: Hashable {
     var end: TimeInterval { start + duration }
 }
 
-struct Chapter: Identifiable, Hashable, Sendable {
-    let id: Int
-    let title: String
-    let start: TimeInterval
-    let end: TimeInterval
-    var duration: TimeInterval { max(0, end - start) }
-}
-
 enum SleepTimerMode: Hashable {
     case minutes(Int)
     case endOfChapter

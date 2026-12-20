@@ -103,6 +103,8 @@ targets:
       - path: Epilogue/Playback
         includes:
           - PlexStreamLoader.swift
+          - MP4Chapters.swift
+          - Chapter.swift
       - path: Epilogue/Model
         includes:
           - NetworkMonitor.swift

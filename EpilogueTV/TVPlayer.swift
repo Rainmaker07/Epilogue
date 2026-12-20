@@ -24,6 +24,7 @@ final class TVPlayer {
     private(set) var isPlaying = false
     private(set) var artwork: UIImage?
     private(set) var tint: Color = TVTheme.defaultTint
+    private(set) var chapters: [Chapter] = []
     var showsNowPlaying = false
 
     @ObservationIgnored private let player = AVPlayer()
@@ -36,6 +37,28 @@ final class TVPlayer {
 
     var current: TVPlayItem? { items.indices.contains(index) ? items[index] : nil }
     var duration: TimeInterval { current?.duration ?? 0 }
+
+    var currentChapterIndex: Int? {
+        guard chapters.count > 1 else { return nil }
+        return chapters.lastIndex { $0.start <= position + 0.25 } ?? 0
+    }
+    var currentChapter: Chapter? { currentChapterIndex.map { chapters[$0] } }
+
+    /// Chapters of a single-file audiobook: marks inside the file first, then Plex's list.
+    static func loadChapters(for item: TVPlayItem, server: PlexServer) async -> [Chapter] {
+        var found = await MP4Chapters.read(url: item.url)
+        if found.count < 2, let meta = try? await server.cachedList(
+            "/library/metadata/\(item.id)", [("includeChapters", "1")], suffix: "chapters-\(item.id)"
+        ).first {
+            found = []
+            for (index, chapter) in meta.chapters.enumerated() {
+                guard let start = chapter.startTimeOffset, let end = chapter.endTimeOffset, end > start else { continue }
+                found.append(Chapter(id: index, title: chapter.tag?.nonEmpty ?? "Chapter \(index + 1)",
+                                     start: TimeInterval(start) / 1000, end: TimeInterval(end) / 1000))
+            }
+        }
+        return found.count > 1 ? found : []
+    }
 
     init() {
         configureRemoteCommands()
@@ -110,6 +133,15 @@ final class TVPlayer {
         player.play()
         isPlaying = true
         loadArtwork(item)
+        chapters = []
+        if items.count == 1, item.mimeType == "audio/mp4", let server {
+            Task { [weak self] in
+                let found = await Self.loadChapters(for: item, server: server)
+                guard let self, self.current?.id == item.id else { return }
+                self.chapters = found
+                self.updateNowPlaying()
+            }
+        }
         updateNowPlaying()
         report("playing")
     }
@@ -157,11 +189,17 @@ final class TVPlayer {
     }
 
     func next() {
+        if let chapter = currentChapterIndex, chapter + 1 < chapters.count { seek(to: chapters[chapter + 1].start); return }
         guard index + 1 < items.count else { return }
         load(index + 1, offset: 0)
     }
 
     func previous() {
+        if let chapter = currentChapterIndex {
+            if position - chapters[chapter].start > 3 || chapter == 0 { seek(to: chapters[chapter].start) }
+            else { seek(to: chapters[chapter - 1].start) }
+            return
+        }
         if position > 5 || index == 0 { seek(to: 0) } else { load(index - 1, offset: 0) }
     }
 
@@ -199,8 +237,8 @@ final class TVPlayer {
     private func updateNowPlaying() {
         guard let item = current else { return }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: item.title,
-            MPMediaItemPropertyArtist: item.subtitle,
+            MPMediaItemPropertyTitle: currentChapter?.title ?? item.title,
+            MPMediaItemPropertyArtist: currentChapter != nil ? item.title : item.subtitle,
             MPMediaItemPropertyPlaybackDuration: item.duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,

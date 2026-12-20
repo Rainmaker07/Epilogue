@@ -343,6 +343,7 @@ struct TVBookDetail: View {
     @Environment(TVModel.self) private var model
     @Environment(TVPlayer.self) private var player
     @State private var tracks: [PlexMetadata] = []
+    @State private var fileChapters: [Chapter] = []
 
     var body: some View {
         ScrollView {
@@ -363,7 +364,20 @@ struct TVBookDetail: View {
                         .disabled(tracks.isEmpty)
                     }
                 }
-                if tracks.count > 1 {
+                if fileChapters.count > 1 {
+                    Text("Chapters").font(.title2.weight(.bold))
+                    ForEach(fileChapters) { chapter in
+                        Button { play(from: 0, offset: chapter.start) } label: {
+                            HStack {
+                                Text("\(chapter.id + 1)").foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                                Text(chapter.title).lineLimit(1)
+                                Spacer()
+                                Text(TimeFormat.clock(min(chapter.end, tracks.first?.seconds ?? chapter.end) - chapter.start))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } else if tracks.count > 1 {
                     Text("Chapters").font(.title2.weight(.bold))
                     ForEach(Array(tracks.enumerated()), id: \.element.ratingKey) { offset, track in
                         Button { play(from: offset, offset: 0) } label: {
@@ -384,6 +398,11 @@ struct TVBookDetail: View {
             tracks = ((try? await server.cachedChildren(book.ratingKey)) ?? [])
                 .filter { $0.part != nil }
                 .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
+            if tracks.count == 1, let track = tracks.first,
+               let item = TVPlayer.item(for: track, server: server, subtitle: book.parentTitle ?? "", thumb: book.thumb),
+               item.mimeType == "audio/mp4" {
+                fileChapters = await TVPlayer.loadChapters(for: item, server: server)
+            }
         }
     }
 
@@ -485,8 +504,16 @@ struct TVNowPlayingView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(player.current?.title ?? "").font(.system(size: 56, weight: .bold)).lineLimit(2)
-                    Text(player.current?.subtitle ?? "").font(.title2).foregroundStyle(.secondary)
+                    if let index = player.currentChapterIndex {
+                        Text("CHAPTER \(index + 1) OF \(player.chapters.count)")
+                            .font(.callout.weight(.bold)).foregroundStyle(.secondary)
+                    }
+                    Text(player.currentChapter?.title ?? player.current?.title ?? "")
+                        .font(.system(size: 56, weight: .bold)).lineLimit(2)
+                    Text(player.currentChapter != nil
+                         ? [player.current?.title, player.current?.subtitle].compactMap { $0 }.joined(separator: " · ")
+                         : (player.current?.subtitle ?? ""))
+                        .font(.title2).foregroundStyle(.secondary)
                     ProgressView(value: min(player.position, max(player.duration, 1)), total: max(player.duration, 1))
                         .tint(TVTheme.cream)
                     HStack {
