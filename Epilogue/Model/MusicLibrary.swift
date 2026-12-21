@@ -10,16 +10,34 @@ final class MusicLibrary {
     var sectionID: String? { sectionIDs.first }
     var sectionTitle: String? { sectionTitles.isEmpty ? nil : sectionTitles.joined(separator: ", ") }
     private(set) var sections: [PlexDirectory] = []
-    private(set) var artists: [PlexMetadata] = []
-    private(set) var albums: [PlexMetadata] = []
-    private(set) var tracks: [PlexMetadata] = []
+    private(set) var artists: [PlexMetadata] = [] {
+        didSet { artistIndex = Dictionary(artists.map { ($0.ratingKey, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    private(set) var albums: [PlexMetadata] = [] {
+        didSet {
+            albumIndex = Dictionary(albums.map { ($0.ratingKey, $0) }, uniquingKeysWith: { first, _ in first })
+            addedCache = nil
+            playedCache = nil
+        }
+    }
+    private(set) var tracks: [PlexMetadata] = [] { didSet { favouriteTracksCache = nil } }
+    // Lookups and lists that screens ask for on every redraw.
+    @ObservationIgnored private var artistIndex: [String: PlexMetadata] = [:]
+    @ObservationIgnored private var albumIndex: [String: PlexMetadata] = [:]
+    @ObservationIgnored private var addedCache: [PlexMetadata]?
+    @ObservationIgnored private var playedCache: [PlexMetadata]?
+    @ObservationIgnored private var favouriteTracksCache: [PlexMetadata]?
+    @ObservationIgnored private var cacheTask: Task<Void, Never>?
+    @ObservationIgnored private var lastRefresh = Date.distantPast
     private(set) var playlists: [PlexMetadata] = []
     private(set) var isLoading = false
     private(set) var isLoadingTracks = false
     private(set) var tracksLoaded = false
     /// Local overrides while a rating change is being saved to Plex.
-    private(set) var ratings: [String: Double] = [:]
-    var errorMessage: String?
+    private(set) var ratings: [String: Double] = [:] { didSet { favouriteTracksCache = nil } }
+    /// Shown by the app as an alert.
+    var errorMessage: String? { didSet { if let errorMessage { onError?(errorMessage) } } }
+    @ObservationIgnored var onError: ((String) -> Void)?
 
     @ObservationIgnored var server: PlexServer?
     @ObservationIgnored private var loadedSection: String?
@@ -61,6 +79,25 @@ final class MusicLibrary {
         playlists = []
         tracksLoaded = false
         loadedSection = nil
+        lastRefresh = .distantPast
+    }
+
+    /// Forgets the chosen libraries and everything in them (signing out, or moving to another server).
+    func clear() {
+        sectionIDs = []
+        sectionTitles = []
+        sections = []
+        ratings = [:]
+        for key in ["music.libraryIDs", "music.libraryTitles", "music.libraryID", "music.libraryTitle",
+                    "music.tracksFetchedAt", Self.verdictsKey] { defaults.removeObject(forKey: key) }
+        reset()
+    }
+
+    /// Sorting tens of thousands of songs takes a moment, so it's done off the main thread.
+    nonisolated private static func byTitle(_ items: [PlexMetadata]) async -> [PlexMetadata] {
+        items.map { ($0.titleSort?.nonEmpty ?? $0.title, $0) }
+            .sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
+            .map { $0.1 }
     }
 
     // MARK: Loading
@@ -69,11 +106,23 @@ final class MusicLibrary {
 
     /// Shows the saved copy of the music library right away, with no network needed.
     func loadCached() async {
-        guard let server, !sectionIDs.isEmpty, albums.isEmpty else { return }
+        while let running = cacheTask { await running.value }       // never read and decode the same files twice at once
+        guard server != nil, !sectionIDs.isEmpty, albums.isEmpty else { return }
+        let task = Task {
+            await readCache()
+            cacheTask = nil
+        }
+        cacheTask = task
+        await task.value
+    }
+
+    private func readCache() async {
+        guard let server else { return }
+        let ids = sectionIDs
         var cachedAlbumsResult: [PlexMetadata]?
         var cachedArtistsResult: [PlexMetadata]?
         var cachedTracksResult: [PlexMetadata]?
-        for id in sectionIDs {
+        for id in ids {
             async let cachedAlbumList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.album.rawValue)")
             async let cachedArtistList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.artist.rawValue)")
             async let cachedTrackList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.track.rawValue)")
@@ -87,15 +136,20 @@ final class MusicLibrary {
         cachedAlbumsResult = cachedAlbumsResult.map(PlexServer.unique)
         cachedArtistsResult = cachedArtistsResult.map(PlexServer.unique)
         cachedTracksResult = cachedTracksResult.map(PlexServer.unique)
-        guard albums.isEmpty else { return }
         if let cachedAlbums = cachedAlbumsResult, let cachedArtists = cachedArtistsResult {
-            albums = cachedAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
-            artists = cachedArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
+            let sortedAlbums = await Self.byTitle(cachedAlbums)
+            let sortedArtists = await Self.byTitle(cachedArtists)
+            guard albums.isEmpty, ids == sectionIDs else { return }
+            albums = sortedAlbums
+            artists = sortedArtists
         }
         if let cachedTracks = cachedTracksResult {
-            tracks = cachedTracks.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
+            let sortedTracks = await Self.byTitle(cachedTracks)
+            guard ids == sectionIDs else { return }
+            if tracks.isEmpty { tracks = sortedTracks }
             tracksLoaded = true
         }
+        guard ids == sectionIDs, playlists.isEmpty else { return }
         if let cachedPlaylists = server.cachedItems("playlists") {
             // Only playlists already known to be music; the rest are sorted out by loadPlaylists().
             let known = savedPlaylistVerdicts
@@ -114,19 +168,28 @@ final class MusicLibrary {
         tracks.filter { $0.parentRatingKey == id }
     }
 
-    func refresh() async {
+    /// With `force` off (the app was reopened) nothing happens if the library was refreshed in the last two minutes.
+    func refresh(force: Bool = true) async {
         guard let server, !sectionIDs.isEmpty else { return }
+        if !force, Date().timeIntervalSince(lastRefresh) < 120 { return }
+        let ids = sectionIDs
         let sectionKey = sectionIDs.joined(separator: ",")
         await loadCached()
         guard isOnline else { loadedSection = sectionKey; return }
         isLoading = true
+        lastRefresh = Date()
         defer { isLoading = false }
         do {
-            let (newAlbums, newArtists) = try await server.albumsAndArtists(sections: sectionIDs)
-            albums = newAlbums.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
-            artists = newArtists.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
+            let (newAlbums, newArtists) = try await server.albumsAndArtists(sections: ids)
+            let sortedAlbums = await Self.byTitle(newAlbums)
+            let sortedArtists = await Self.byTitle(newArtists)
+            guard ids == sectionIDs else { return }     // other libraries were chosen meanwhile
+            if sortedAlbums != albums { albums = sortedAlbums }
+            if sortedArtists != artists { artists = sortedArtists }
             loadedSection = sectionKey
         } catch {
+            guard ids == sectionIDs else { return }
+            lastRefresh = .distantPast
             if albums.isEmpty { errorMessage = error.localizedDescription }
         }
         await loadPlaylists()
@@ -151,21 +214,23 @@ final class MusicLibrary {
         Task.detached(priority: .utility) { await ImagePipeline.shared.prefetch(urls) }
     }
 
-    private func sortKey(_ item: PlexMetadata) -> String {
-        item.titleSort?.nonEmpty ?? item.title
-    }
-
     func loadTracks() async {
         guard let server, !sectionIDs.isEmpty, !tracksLoaded, !isLoadingTracks else { return }
+        let ids = sectionIDs
         isLoadingTracks = true
-        defer { isLoadingTracks = false }
         do {
-            let all = try await server.tracks(sections: sectionIDs)
-            tracks = all.sorted { sortKey($0).localizedStandardCompare(sortKey($1)) == .orderedAscending }
-            tracksLoaded = true
+            let fetched = try await server.tracks(sections: ids)
+            let all = await Self.byTitle(fetched)
+            if ids == sectionIDs {
+                if all != tracks { tracks = all }
+                tracksLoaded = true
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            if tracks.isEmpty { errorMessage = error.localizedDescription }
         }
+        isLoadingTracks = false
+        // Other libraries were chosen while this was loading: fetch their songs instead.
+        if ids != sectionIDs { await loadTracks() }
     }
 
     func loadPlaylists() async {
@@ -225,8 +290,8 @@ final class MusicLibrary {
 
     // MARK: Lookups
 
-    func album(_ id: String) -> PlexMetadata? { albums.first { $0.ratingKey == id } }
-    func artist(_ id: String) -> PlexMetadata? { artists.first { $0.ratingKey == id } }
+    func album(_ id: String) -> PlexMetadata? { _ = albums; return albumIndex[id] }
+    func artist(_ id: String) -> PlexMetadata? { _ = artists; return artistIndex[id] }
     func playlist(_ id: String) -> PlexMetadata? { playlists.first { $0.ratingKey == id } }
 
     func albums(by artistID: String) -> [PlexMetadata] {
@@ -235,11 +300,19 @@ final class MusicLibrary {
     }
 
     var recentlyAdded: [PlexMetadata] {
-        Array(albums.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }.prefix(20))
+        let list = albums
+        if let addedCache { return addedCache }
+        let built = Array(list.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }.prefix(20))
+        addedCache = built
+        return built
     }
 
     var recentlyPlayed: [PlexMetadata] {
-        Array(albums.filter { ($0.lastViewedAt ?? 0) > 0 }.sorted { ($0.lastViewedAt ?? 0) > ($1.lastViewedAt ?? 0) }.prefix(20))
+        let list = albums
+        if let playedCache { return playedCache }
+        let built = Array(list.filter { ($0.lastViewedAt ?? 0) > 0 }.sorted { ($0.lastViewedAt ?? 0) > ($1.lastViewedAt ?? 0) }.prefix(20))
+        playedCache = built
+        return built
     }
 
     var favouriteAlbums: [PlexMetadata] {
@@ -247,7 +320,12 @@ final class MusicLibrary {
     }
 
     var favouriteTracks: [PlexMetadata] {
-        tracks.filter { isFavourite($0.ratingKey, base: $0.userRating) }
+        let list = tracks
+        _ = ratings
+        if let favouriteTracksCache { return favouriteTracksCache }
+        let built = list.filter { isFavourite($0.ratingKey, base: $0.userRating) }
+        favouriteTracksCache = built
+        return built
     }
 
     func playlistKey(_ id: String) -> String { "music:playlist:\(id)" }

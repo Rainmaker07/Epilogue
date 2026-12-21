@@ -69,7 +69,6 @@ struct PlayerView: View {
     @Environment(PlayerEngine.self) private var player
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var scrubFraction: Double?
     @State private var showChapters = false
     @State private var showEditor = false
     @State private var bookmarkSaved = false
@@ -102,7 +101,7 @@ struct PlayerView: View {
                 .onTapGesture { showChapters = true }
             Spacer(minLength: 20)
             titles(book)
-            scrubber.padding(.top, 18)
+            PlayerScrubber().padding(.top, 18)
             transport.padding(.top, 22)
             Spacer(minLength: 20)
             bottomBar
@@ -153,57 +152,6 @@ struct PlayerView: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    // MARK: Scrubber (chapter-relative, like a real audiobook player)
-
-    private var chapterStart: TimeInterval { player.currentChapter?.start ?? 0 }
-    private var chapterDuration: TimeInterval { max(1, player.currentChapter?.duration ?? player.duration) }
-
-    private var scrubber: some View {
-        let liveFraction = min(1, max(0, (player.position - chapterStart) / chapterDuration))
-        let fraction = scrubFraction ?? liveFraction
-        let elapsed = fraction * chapterDuration
-        return VStack(spacing: 8) {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.22))
-                    Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
-                }
-                .frame(height: scrubFraction == nil ? 6 : 12)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            scrubFraction = min(1, max(0, value.location.x / proxy.size.width))
-                        }
-                        .onEnded { value in
-                            let target = min(1, max(0, value.location.x / proxy.size.width))
-                            player.seek(to: chapterStart + target * chapterDuration)
-                            scrubFraction = nil
-                        }
-                )
-                .animation(.smooth(duration: 0.2), value: scrubFraction == nil)
-            }
-            .frame(height: 20)
-
-            HStack {
-                Text(TimeFormat.clock(elapsed))
-                Spacer()
-                if let index = player.currentChapterIndex, player.chapters.count > 1 {
-                    Text("Chapter \(index + 1) of \(player.chapters.count)")
-                }
-                Spacer()
-                Text("-" + TimeFormat.clock(chapterDuration - elapsed))
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.7))
-
-            Text("\(TimeFormat.duration(player.remainingAtRate)) left in book")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.55))
-        }
     }
 
     private var transport: some View {
@@ -316,6 +264,62 @@ struct PlayerView: View {
             for: model.key(book.id)
         )
         bookmarkSaved.toggle()
+    }
+}
+
+/// Chapter-relative scrubber, like a real audiobook player. Its own view, so the half-second position updates
+/// redraw only this part and not the whole player (cover, menus and glass buttons).
+private struct PlayerScrubber: View {
+    @Environment(PlayerEngine.self) private var player
+    @State private var scrubFraction: Double?
+
+    private var chapterStart: TimeInterval { player.currentChapter?.start ?? 0 }
+    private var chapterDuration: TimeInterval { max(1, player.currentChapter?.duration ?? player.duration) }
+
+    var body: some View {
+        let liveFraction = min(1, max(0, (player.position - chapterStart) / chapterDuration))
+        let fraction = scrubFraction ?? liveFraction
+        let elapsed = fraction * chapterDuration
+        VStack(spacing: 8) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.22))
+                    Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
+                }
+                .frame(height: scrubFraction == nil ? 6 : 12)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            scrubFraction = min(1, max(0, value.location.x / proxy.size.width))
+                        }
+                        .onEnded { value in
+                            let target = min(1, max(0, value.location.x / proxy.size.width))
+                            player.seek(to: chapterStart + target * chapterDuration)
+                            scrubFraction = nil
+                        }
+                )
+                .animation(.smooth(duration: 0.2), value: scrubFraction == nil)
+            }
+            .frame(height: 20)
+
+            HStack {
+                Text(TimeFormat.clock(elapsed))
+                Spacer()
+                if let index = player.currentChapterIndex, player.chapters.count > 1 {
+                    Text("Chapter \(index + 1) of \(player.chapters.count)")
+                }
+                Spacer()
+                Text("-" + TimeFormat.clock(chapterDuration - elapsed))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.7))
+
+            Text("\(TimeFormat.duration(player.remainingAtRate)) left in book")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.55))
+        }
     }
 }
 

@@ -11,6 +11,8 @@ struct BookDetailView: View {
     @State private var showAllTracks = false
     @State private var chapterTab = ChapterTab.chapters
     @State private var chaptersSearching = false
+    /// The file whose chapters were already looked for, so a file without any isn't read again and again.
+    @State private var chaptersChecked: String?
 
     enum ChapterTab: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks", history = "History", details = "Details" }
 
@@ -95,20 +97,23 @@ struct BookDetailView: View {
             await loadTracks(book)
         }
         .refreshable {
+            chaptersChecked = nil
             await model.reloadBook(book.id)
             await loadTracks(book)
         }
     }
 
     private func loadTracks(_ book: Book, preferCache: Bool = false) async {
-        if let loaded = try? await model.tracks(for: book, preferCache: preferCache) { tracks = loaded }
-        if tracks.count == 1, fileChapters.isEmpty, let track = tracks.first, let part = track.part, let server = model.server {
+        if let loaded = try? await model.tracks(for: book, preferCache: preferCache), loaded != tracks { tracks = loaded }
+        if tracks.count == 1, fileChapters.isEmpty, let track = tracks.first, chaptersChecked != track.ratingKey, let part = track.part, let server = model.server {
             chaptersSearching = true
             defer { chaptersSearching = false }
             let url = model.downloads.localURL(bookKey: model.key(book.id), trackID: track.ratingKey) ?? server.streamURL(partKey: part.key)
             let mime = PlayerEngine.mimeType(container: part.container ?? track.media.first?.container, file: part.file)
             let found = await PlayerEngine.chapters(trackID: track.ratingKey, server: server, url: url, mime: mime)
-            if found.count > 1 { fileChapters = found }
+            guard !Task.isCancelled else { return }
+            chaptersChecked = track.ratingKey
+            if found.count > 1 { fileChapters = found.clamped(to: track.seconds) }
         }
     }
 
@@ -132,9 +137,10 @@ struct BookDetailView: View {
                     HStack {
                         Text(chapter.title).lineLimit(1)
                         Spacer()
-                        Text(index == current && player.book?.id == book.id
-                             ? "-" + TimeFormat.clock(max(0, chapter.end - player.position))
-                             : TimeFormat.clock(length))
+                        Group {
+                            if index == current && player.book?.id == book.id { ChapterCountdown(end: chapter.end) }
+                            else { Text(TimeFormat.clock(length)) }
+                        }
                             .font(.body.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -257,10 +263,10 @@ struct BookDetailView: View {
     }
 
     private static func shortDate(_ iso: String) -> String? {
-        let parser = DateFormatter()
-        parser.dateFormat = "yyyy-MM-dd"
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        return parser.date(from: iso).map { $0.formatted(.dateTime.day().month(.abbreviated)) }
+        // Plex dates are days in UTC; showing them in local time could be a day off.
+        var style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        style.timeZone = .gmt
+        return TimeFormat.plexDay.date(from: iso).map { $0.formatted(style) }
     }
 
     private func tile(_ label: String, _ big: String, _ small: String?, wide: Bool = false) -> some View {
@@ -521,5 +527,15 @@ struct DownloadButton: View {
         }
         // No glass of its own: the navigation bar already draws the pill behind it.
         .accessibilityLabel("Download")
+    }
+}
+
+/// Time left in the chapter that's playing. Its own view, so only this text updates every half second.
+private struct ChapterCountdown: View {
+    let end: TimeInterval
+    @Environment(PlayerEngine.self) private var player
+
+    var body: some View {
+        Text("-" + TimeFormat.clock(max(0, end - player.position)))
     }
 }

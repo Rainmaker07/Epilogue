@@ -10,7 +10,7 @@ struct AuthorsView: View {
                     AuthorAvatar(url: model.imageURL(author.thumb, size: 160), name: author.name, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(author.name).font(.headline)
-                        let count = model.books(byAuthor: author.id).count
+                        let count = model.bookCount(byAuthor: author.id)
                         Text(count == 1 ? "1 book" : "\(count) books")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)

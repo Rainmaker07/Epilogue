@@ -33,7 +33,8 @@ final class StatsStore {
         (sessions[bookKey] ?? []).sorted { $0.end > $1.end }
     }
 
-    private func record(_ seconds: TimeInterval, bookKey: String, position: TimeInterval) {
+    private func record(_ seconds: TimeInterval, bookKey: String, position: TimeInterval, since start: Date) {
+        guard !bookKey.hasPrefix("music:") else { return }      // history is for books only
         let now = Date()
         var list = sessions[bookKey] ?? []
         if var last = list.last, now.timeIntervalSince(last.end) < 600 {
@@ -42,7 +43,7 @@ final class StatsStore {
             last.seconds += seconds
             list[list.count - 1] = last
         } else {
-            list.append(Session(start: now, end: now, from: max(0, position - seconds), to: position, seconds: seconds))
+            list.append(Session(start: start, end: now, from: max(0, position - seconds), to: position, seconds: seconds))
         }
         if list.count > 200 { list.removeFirst(list.count - 200) }
         sessions[bookKey] = list
@@ -67,24 +68,49 @@ final class StatsStore {
     init() {
         data = AppFiles.load(Snapshot.self, from: "stats.json") ?? Snapshot()
         remote = AppFiles.load([String: Snapshot].self, from: "stats-remote.json") ?? [:]
+        sessions["music:listening"] = nil
     }
+
+    private static let dayCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .autoupdatingCurrent
+        return calendar
+    }()
 
     static func dayKey(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        let parts = dayCalendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    // Listening arrives every half second. It's collected here and added every 10 seconds,
+    // so screens that show statistics aren't redrawn twice a second.
+    @ObservationIgnored private var pendingSeconds: TimeInterval = 0
+    @ObservationIgnored private var pendingKey = ""
+    @ObservationIgnored private var pendingPosition: TimeInterval = 0
+    @ObservationIgnored private var pendingSince = Date()
+
     func add(_ seconds: TimeInterval, bookKey: String, position: TimeInterval = 0) {
-        record(seconds, bookKey: bookKey, position: position)
-        data.days[Self.dayKey(Date()), default: 0] += seconds
-        data.books[bookKey, default: 0] += seconds
-        unsaved += seconds
+        if bookKey != pendingKey { commitPending() }
+        if pendingSeconds == 0 { pendingSince = Date() }
+        pendingKey = bookKey
+        pendingSeconds += seconds
+        pendingPosition = position
+        if pendingSeconds >= 10 { commitPending() }
         if unsaved >= 30 { flush() }
     }
 
+    private func commitPending() {
+        guard pendingSeconds > 0 else { return }
+        let seconds = pendingSeconds
+        pendingSeconds = 0
+        record(seconds, bookKey: pendingKey, position: pendingPosition, since: pendingSince)
+        data.days[Self.dayKey(Date()), default: 0] += seconds
+        data.books[pendingKey, default: 0] += seconds
+        unsaved += seconds
+    }
+
     func flush() {
+        commitPending()
         guard unsaved > 0 else { return }
         AppFiles.save(data, to: "stats.json")
         AppFiles.save(sessions, to: "history.json")

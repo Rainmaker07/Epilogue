@@ -12,7 +12,8 @@ actor ImagePipeline {
     static let sizeCap: Int64 = 8 << 30
     private static let buckets = [256, 512, 1024]
 
-    private let cache = NSCache<NSURL, UIImage>()
+    // NSCache is safe to use from any thread.
+    nonisolated(unsafe) private let cache = NSCache<NSURL, UIImage>()
     private var inflight: [URL: Task<UIImage?, Never>] = [:]
     private let folder: URL
 
@@ -24,6 +25,9 @@ actor ImagePipeline {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         folder = base
     }
+
+    /// A picture that's already in memory, available without waiting.
+    nonisolated func inMemory(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
 
     private var diskEnabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
 
@@ -54,10 +58,10 @@ actor ImagePipeline {
     private func load(_ url: URL) async -> UIImage? {
         let key = identity(url)
         if diskEnabled, let key {
-            if let image = readDisk(key.id, key.width) { return await image.byPreparingForDisplay() ?? image }
+            if let image = await Self.readDisk(fileURL(key.id, key.width)) { return await image.byPreparingForDisplay() ?? image }
             // A bigger copy of the same picture is already on disk: use it right away, scaled down. No waiting.
             for width in Self.buckets where width > key.width {
-                if let image = readDisk(key.id, width) {
+                if let image = await Self.readDisk(fileURL(key.id, width)) {
                     let side = CGFloat(max(key.width, 1))
                     return await image.byPreparingThumbnail(ofSize: CGSize(width: side, height: side)) ?? image
                 }
@@ -72,14 +76,14 @@ actor ImagePipeline {
         // Offline or failed: any size of the same picture is better than none.
         if diskEnabled, let key {
             for width in Self.buckets where width < key.width {
-                if let image = readDisk(key.id, width) { return await image.byPreparingForDisplay() ?? image }
+                if let image = await Self.readDisk(fileURL(key.id, width)) { return await image.byPreparingForDisplay() ?? image }
             }
         }
         return nil
     }
 
-    private func readDisk(_ id: String, _ width: Int) -> UIImage? {
-        let file = fileURL(id, width)
+    /// Runs outside the actor, so covers load side by side instead of one after another.
+    nonisolated private static func readDisk(_ file: URL) async -> UIImage? {
         guard let data = try? Data(contentsOf: file), let image = UIImage(data: data) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         return image
@@ -106,6 +110,7 @@ actor ImagePipeline {
     func prefetch(_ urls: [URL]) async {
         guard diskEnabled else { return }
         let pending = urls.filter { !isCached($0) }
+        guard !pending.isEmpty else { return }
         var iterator = pending.makeIterator()
         await withTaskGroup(of: Void.self) { group in
             func next() {
@@ -158,7 +163,8 @@ struct CoverView: View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let image {
+                // A cover seen before shows right away, without a placeholder flashing while scrolling back.
+                if let image = image ?? url.flatMap({ ImagePipeline.shared.inMemory($0) }) {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
@@ -174,7 +180,9 @@ struct CoverView: View {
             }
             .task(id: url) {
                 guard let url else { image = nil; return }
+                if let ready = ImagePipeline.shared.inMemory(url) { image = ready; return }
                 let loaded = await ImagePipeline.shared.image(for: url)
+                guard !Task.isCancelled else { return }     // the cover changed while this one was loading
                 withAnimation(.easeOut(duration: 0.2)) { image = loaded }
             }
     }
@@ -223,7 +231,8 @@ struct AuthorAvatar: View {
             .clipShape(Circle())
             .task(id: url) {
                 guard let url else { return }
-                image = await ImagePipeline.shared.image(for: url)
+                let loaded = await ImagePipeline.shared.image(for: url)
+                if !Task.isCancelled { image = loaded }
             }
     }
 

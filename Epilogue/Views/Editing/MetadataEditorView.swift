@@ -62,6 +62,7 @@ struct MetadataEditorView: View {
                     Toggle("Release date", isOn: $draft.hasReleaseDate.animation())
                     if draft.hasReleaseDate {
                         DatePicker("Released", selection: $draft.releaseDate, displayedComponents: .date)
+                            .environment(\.timeZone, .gmt)      // Plex dates are days in UTC
                     }
                     epilogueField("Language", text: $draft.language)
                 }

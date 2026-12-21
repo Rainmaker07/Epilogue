@@ -15,6 +15,9 @@ final class MetadataIndexer {
     private(set) var totalCount = 0
     @ObservationIgnored var onNarratorsChanged: (() -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Books whose files couldn't be read since the app started; they're tried again next time.
+    @ObservationIgnored private var unreadable: Set<String> = []
+    @ObservationIgnored private var unsaved = 0
 
     init() {
         embeddedNarrators = AppFiles.load([String: [String]].self, from: "embedded-narrators.json") ?? [:]
@@ -33,6 +36,7 @@ final class MetadataIndexer {
     func refresh(model: AppModel, force: Bool) {
         guard !isRefreshing, model.isOnline, let server = model.server else { return }
         isRefreshing = true
+        if force { unreadable = [] }
         updateCounts(model: model)
         let books = model.books
         task = Task { [weak self] in
@@ -49,10 +53,13 @@ final class MetadataIndexer {
                     let local = model.downloads.localURL(bookKey: model.key(book.id), trackID: track.ratingKey)
                     let url = local ?? server.streamURL(partKey: part.key)
                     let mime = PlayerEngine.mimeType(container: part.container, file: part.file)
-                    let names = await Self.embeddedNarrators(url: url, mimeType: mime)
-                    self?.store(names, for: book.id)  // an empty result is remembered too, so it isn't retried
+                    if let names = await Self.embeddedNarrators(url: url, mimeType: mime) {
+                        self?.store(names, for: book.id)  // "no narrator in this file" is remembered too, so it isn't read again
+                    } else {
+                        self?.unreadable.insert(book.id)
+                    }
                 }
-                self?.updateCounts(model: model)
+                if !known, server.hasCached("children-\(book.id)") { self?.detailedCount += 1 }
             }
             self?.finish(model: model)
         }
@@ -63,28 +70,37 @@ final class MetadataIndexer {
     private func finish(model: AppModel) {
         isRefreshing = false
         updateCounts(model: model)
+        save()
+    }
+
+    private func save() {
+        guard unsaved > 0 else { return }
+        unsaved = 0
         AppFiles.save(embeddedNarrators, to: "embedded-narrators.json")
         onNarratorsChanged?()
     }
 
     private func needsNarrator(_ book: Book) -> Bool {
-        book.overlay.narrators.isEmpty && embeddedNarrators[book.id] == nil
+        book.overlay.narrators.isEmpty && embeddedNarrators[book.id] == nil && !unreadable.contains(book.id)
     }
 
     private func store(_ names: [String], for id: String) {
         embeddedNarrators[id] = names
+        unsaved += 1
+        if unsaved >= 25 { save() }     // a long run isn't lost if the app is closed halfway
     }
 
     func clearEmbedded() {
         embeddedNarrators = [:]
+        unreadable = []
         AppFiles.save(embeddedNarrators, to: "embedded-narrators.json")
         onNarratorsChanged?()
     }
 
-    /// Reads the composer tag (where audiobooks keep the narrator) from an M4B or MP3.
-    nonisolated static func embeddedNarrators(url: URL, mimeType: String?) async -> [String] {
+    /// Reads the composer tag (where audiobooks keep the narrator) from an M4B or MP3. Nil when the file couldn't be opened.
+    nonisolated static func embeddedNarrators(url: URL, mimeType: String?) async -> [String]? {
         let asset = PlexStreamLoader.makeAsset(url: url, mime: mimeType)
-        guard let formats = try? await asset.load(.availableMetadataFormats) else { return [] }
+        guard let formats = try? await asset.load(.availableMetadataFormats) else { return nil }
         for format in formats {
             guard let items = try? await asset.loadMetadata(for: format) else { continue }
             for item in items {

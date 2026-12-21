@@ -5,7 +5,7 @@ import Foundation
 extension KeyedDecodingContainer {
     func lossyInt(_ key: Key) -> Int? {
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
-        if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(exactly: value.rounded(.towardZero)) }
         if let value = try? decodeIfPresent(String.self, forKey: key) { return Int(value) }
         return nil
     }

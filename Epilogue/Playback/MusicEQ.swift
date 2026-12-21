@@ -1,6 +1,7 @@
 import AVFoundation
 import MediaToolbox
 import Observation
+import os
 
 /// Graphic equalizer settings (10 bands, ±12 dB).
 @MainActor @Observable
@@ -23,7 +24,7 @@ final class EQSettings {
         enabled = UserDefaults.standard.bool(forKey: "music.eq.enabled")
         let saved = UserDefaults.standard.array(forKey: "music.eq.gains") as? [Double]
         gains = saved?.count == 10 ? saved!.map { Float($0) } : [Float](repeating: 0, count: 10)
-        EQParams.shared.gains = gains
+        EQParams.shared.set(gains)
     }
 
     func setEnabled(_ value: Bool) {
@@ -44,17 +45,32 @@ final class EQSettings {
 
     private func push() {
         UserDefaults.standard.set(gains.map { Double($0) }, forKey: "music.eq.gains")
-        EQParams.shared.gains = gains
-        EQParams.shared.version += 1
+        EQParams.shared.set(gains)
     }
 }
 
-/// Read by the audio thread.
-final class EQParams {
+/// Shared with the audio thread, so every access goes through a lock.
+final class EQParams: @unchecked Sendable {
     static let shared = EQParams()
     static let frequencies: [Float] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-    var gains = [Float](repeating: 0, count: 10)
-    var version = 0
+
+    private struct State {
+        var gains = [Float](repeating: 0, count: 10)
+        var version = 0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func set(_ gains: [Float]) {
+        state.withLock {
+            $0.gains = gains
+            $0.version += 1
+        }
+    }
+
+    /// The gains, or nil when nothing changed since `version`.
+    func changed(since version: Int) -> (gains: [Float], version: Int)? {
+        state.withLock { $0.version == version ? nil : (gains: $0.gains, version: $0.version) }
+    }
 }
 
 private struct Biquad {
@@ -74,12 +90,11 @@ final class EQTapContext {
     private var filters = [Biquad](repeating: Biquad(), count: 10)
     private var states: [[BiquadState]] = Array(repeating: [BiquadState](repeating: BiquadState(), count: 10), count: 8)
 
-    private func updateFilters() {
-        let params = EQParams.shared
-        version = params.version
+    private func updateFilters(_ gains: [Float]) {
         for band in 0..<10 {
-            let gain = params.gains[band]
-            if abs(gain) < 0.05 { filters[band] = Biquad(); continue }
+            let gain = gains[band]
+            // A band close to the file's upper frequency limit can't be filtered cleanly (it would turn into noise).
+            if abs(gain) < 0.05 || Double(EQParams.frequencies[band]) > sampleRate * 0.45 { filters[band] = Biquad(); continue }
             let a = pow(10, Double(gain) / 40)
             let w0 = 2 * Double.pi * Double(EQParams.frequencies[band]) / sampleRate
             let alpha = sin(w0) / (2 * 1.2)
@@ -94,7 +109,10 @@ final class EQTapContext {
 
     func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
         guard supported, frames > 0 else { return }
-        if version != EQParams.shared.version { updateFilters() }
+        if let update = EQParams.shared.changed(since: version) {
+            version = update.version
+            updateFilters(update.gains)
+        }
         let buffers = UnsafeMutableAudioBufferListPointer(list)
         for (bufferIndex, buffer) in buffers.enumerated() {
             guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }

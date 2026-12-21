@@ -20,15 +20,20 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
     private var pending: [Int: Pending] = [:]
     private var requestTask: [ObjectIdentifier: URLSessionDataTask] = [:]
 
-    private lazy var session: URLSession = {
+    // Made on first use. Not a `lazy var`: `deinit` would create it for a file that was never read, which crashes.
+    private var openSession: URLSession?
+    private var session: URLSession {
+        if let openSession { return openSession }
         let operations = OperationQueue()
         operations.maxConcurrentOperationCount = 1
         operations.underlyingQueue = queue
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: config, delegate: Proxy(owner: self), delegateQueue: operations)
-    }()
+        let made = URLSession(configuration: config, delegate: Proxy(owner: self), delegateQueue: operations)
+        openSession = made
+        return made
+    }
 
     private init(realURL: URL, contentType: String) {
         self.realURL = realURL
@@ -115,7 +120,7 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
         task.resume()
     }
 
-    deinit { session.invalidateAndCancel() }
+    deinit { openSession?.invalidateAndCancel() }
 
     /// Holds the loader weakly, so the URLSession doesn't keep it alive forever.
     private final class Proxy: NSObject, URLSessionDataDelegate {
@@ -147,6 +152,12 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
         }
         guard (200..<300).contains(http.statusCode) else {
             finish(dataTask, entry, error: PlexError.http(http.statusCode))
+            completionHandler(.cancel)
+            return
+        }
+        // The whole file instead of the part that was asked for: playing it from here would give the wrong audio.
+        if !entry.infoOnly, http.statusCode == 200, let offset = entry.loading.dataRequest?.requestedOffset, offset > 0 {
+            finish(dataTask, entry, error: PlexError.invalidResponse)
             completionHandler(.cancel)
             return
         }

@@ -41,18 +41,26 @@ enum PlexTV {
             guard let url = URL(string: connection.uri) else { return nil }
             return (connection.priority, url)
         }
-        let reachable: [(Int, URL)] = await withTaskGroup(of: (Int, URL)?.self) { group in
-            for candidate in candidates {
+        return await withTaskGroup(of: (priority: Int, url: URL?).self) { group in
+            for (priority, url) in candidates {
                 group.addTask {
-                    await PlexServer.isReachable(candidate.1, token: token) ? candidate : nil
+                    (priority, await PlexServer.isReachable(url, token: token) ? url : nil)
                 }
             }
-            var results: [(Int, URL)] = []
+            var waiting = candidates.map { $0.0 }
+            var best: (priority: Int, url: URL)?
             for await result in group {
-                if let result { results.append(result) }
+                if let index = waiting.firstIndex(of: result.priority) { waiting.remove(at: index) }
+                if let url = result.url, best.map({ result.priority < $0.priority }) ?? true {
+                    best = (result.priority, url)
+                }
+                // Nothing still being tried can beat this one: don't sit out the timeouts of dead addresses.
+                if let best, waiting.allSatisfy({ $0 >= best.priority }) {
+                    group.cancelAll()
+                    break
+                }
             }
-            return results
+            return best?.url
         }
-        return reachable.min { $0.0 < $1.0 }?.1
     }
 }

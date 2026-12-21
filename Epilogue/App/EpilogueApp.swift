@@ -34,6 +34,11 @@ final class AppContext {
         player.onActivate = { [weak music] in music?.deactivate() }
         music.onActivate = { [weak player] in player?.deactivate() }
         player.onError = { [weak model] message in model?.errorMessage = message }
+        model.onMarkBook = { [weak player] id in if player?.book?.id == id { player?.stop() } }
+        model.onLeaveServer = { [weak player, weak music] in
+            player?.stop()
+            music?.stop()
+        }
         // Keep the music queue in step across devices through iCloud.
         model.cloud.attachQueue(
             export: { [weak music] in MainActor.assumeIsolated { music?.exportQueue() } },
@@ -107,12 +112,16 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard model.phase == .ready else { return }
-            if newPhase == .background { model.updateWidgets() }
+            if newPhase == .background {
+                model.stats.flush()
+                AppFiles.flush()
+                model.updateWidgets()
+            }
             guard newPhase == .active else { return }
             Task {
                 await model.reconnectIfNeeded()
                 await model.refresh(force: false)
-                if model.mode == .music { await model.music.refresh() }
+                if model.mode == .music { await model.music.refresh(force: false) }
             }
         }
     }

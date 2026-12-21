@@ -57,15 +57,23 @@ enum AppFiles {
         return url
     }
 
+    // Files are encoded and written here, in order, so saving never holds up the screen.
+    private static let queue = DispatchQueue(label: "epilogue.files", qos: .utility)
+
     static func load<T: Decodable>(_ type: T.Type, from name: String) -> T? {
-        guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { return nil }
+        guard let data = queue.sync(execute: { try? Data(contentsOf: directory.appendingPathComponent(name)) }) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
     static func save<T: Encodable>(_ value: T, to name: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+        queue.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
+            try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+        }
     }
+
+    /// Waits until everything is on disk (used when the app goes to the background).
+    static func flush() { queue.sync {} }
 }
 
 @MainActor @Observable
@@ -107,7 +115,9 @@ final class OverlayStore {
 
 @MainActor @Observable
 final class ProgressStore {
-    private(set) var records: [String: ProgressRecord]
+    private(set) var records: [String: ProgressRecord] { didSet { revision += 1 } }
+    /// Goes up with every change, so lists built from the records know when to rebuild.
+    @ObservationIgnored private(set) var revision = 0
     @ObservationIgnored var onChange: (() -> Void)?
 
     init() {

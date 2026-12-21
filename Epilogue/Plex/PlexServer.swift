@@ -75,7 +75,8 @@ struct PlexServer: Hashable, Codable, Sendable {
     }
 
     func send(_ method: String, _ path: String, _ query: [(String, String)] = [], body: Data? = nil, contentType: String? = nil) async throws {
-        let request = PlexHTTP.request(url(path, query), method: method, token: token, body: body, contentType: contentType, timeout: 60)
+        var request = PlexHTTP.request(url(path, query), method: method, token: token, body: body, contentType: contentType, timeout: 60)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         try await PlexHTTP.send(request)
     }
 
@@ -83,7 +84,8 @@ struct PlexServer: Hashable, Codable, Sendable {
         var base = baseURL.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
         guard let url = URL(string: base + "/identity") else { return false }
-        let request = PlexHTTP.request(url, token: token, timeout: timeout)
+        var request = PlexHTTP.request(url, token: token, timeout: timeout)
+        request.cachePolicy = .reloadIgnoringLocalCacheData      // a saved answer says nothing about the server right now
         return (try? await PlexHTTP.send(request)) != nil
     }
 

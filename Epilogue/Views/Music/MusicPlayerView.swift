@@ -36,7 +36,6 @@ struct MusicPlayerView: View {
     @Environment(MusicEngine.self) private var music
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var scrub: Double?
     @State private var showQueue = false
     @State private var showLyrics = false
     @State private var showSettings = false
@@ -80,7 +79,7 @@ struct MusicPlayerView: View {
                     .font(.title2)
                     .foregroundStyle(.white)
             }
-            scrubber(track).padding(.top, 14)
+            MusicScrubber(track: track).padding(.top, 14)
             transport.padding(.top, 18)
             Spacer(minLength: 18)
             bottomBar
@@ -113,40 +112,6 @@ struct MusicPlayerView: View {
             }
         }
         .padding(.top, 8)
-    }
-
-    private func scrubber(_ track: MusicTrack) -> some View {
-        let total = max(1, track.duration)
-        let live = min(1, max(0, music.position / total))
-        let fraction = scrub ?? live
-        return VStack(spacing: 8) {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.22))
-                    Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
-                }
-                .frame(height: scrub == nil ? 6 : 12)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { scrub = min(1, max(0, $0.location.x / proxy.size.width)) }
-                        .onEnded { value in
-                            music.seek(to: min(1, max(0, value.location.x / proxy.size.width)) * total)
-                            scrub = nil
-                        }
-                )
-                .animation(.smooth(duration: 0.2), value: scrub == nil)
-            }
-            .frame(height: 20)
-            HStack {
-                Text(TimeFormat.clock(fraction * total))
-                Spacer()
-                Text("-" + TimeFormat.clock(total - fraction * total))
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.7))
-        }
     }
 
     private var transport: some View {
@@ -203,6 +168,47 @@ struct MusicPlayerView: View {
             }
         }
         .font(.headline)
+    }
+}
+
+/// Its own view, so the half-second position updates don't redraw the whole player.
+private struct MusicScrubber: View {
+    let track: MusicTrack
+    @Environment(MusicEngine.self) private var music
+    @State private var scrub: Double?
+
+    var body: some View {
+        let total = max(1, track.duration)
+        let live = min(1, max(0, music.position / total))
+        let fraction = scrub ?? live
+        VStack(spacing: 8) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.22))
+                    Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
+                }
+                .frame(height: scrub == nil ? 6 : 12)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { scrub = min(1, max(0, $0.location.x / proxy.size.width)) }
+                        .onEnded { value in
+                            music.seek(to: min(1, max(0, value.location.x / proxy.size.width)) * total)
+                            scrub = nil
+                        }
+                )
+                .animation(.smooth(duration: 0.2), value: scrub == nil)
+            }
+            .frame(height: 20)
+            HStack {
+                Text(TimeFormat.clock(fraction * total))
+                Spacer()
+                Text("-" + TimeFormat.clock(total - fraction * total))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.7))
+        }
     }
 }
 

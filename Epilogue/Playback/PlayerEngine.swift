@@ -24,9 +24,11 @@ enum SleepTimerMode: Hashable {
 final class PlayerEngine {
     private(set) var book: Book?
     private(set) var tracks: [PlayableTrack] = []
-    private(set) var chapters: [Chapter] = []
+    private(set) var chapters: [Chapter] = [] { didSet { refreshChapterIndex() } }
+    /// Changes only when playback crosses into another chapter, so views that show the chapter don't redraw every half second.
+    private(set) var currentChapterIndex: Int?
     private(set) var currentTrackIndex = 0
-    private(set) var position: TimeInterval = 0
+    private(set) var position: TimeInterval = 0 { didSet { refreshChapterIndex() } }
     private(set) var isPlaying = false
     private(set) var isBuffering = false
     private(set) var isLoading = false
@@ -42,7 +44,23 @@ final class PlayerEngine {
     /// Shows a playback problem to the user.
     @ObservationIgnored var onError: ((String) -> Void)?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
-    @ObservationIgnored private var retriedWithoutMime = false
+    // Recovery after a stream fails.
+    @ObservationIgnored private var skipMimeHint = false
+    @ObservationIgnored private var itemStarted = false
+    @ObservationIgnored private var needsReload = false
+    @ObservationIgnored private var failureCount = 0
+    @ObservationIgnored private var lastFailure = Date.distantPast
+    @ObservationIgnored private weak var lastFailedItem: AVPlayerItem?
+    // While a seek is under way the player still reports the old time (or 0), so `position` keeps the target.
+    @ObservationIgnored private var seekToken = 0
+    @ObservationIgnored private var seekPending = false
+    @ObservationIgnored private var seekStarted = Date.distantPast
+    /// Whether playback should begin once the current file is ready.
+    @ObservationIgnored private var wantsPlay = false
+    /// The book played to its very end.
+    @ObservationIgnored private var atEnd = false
+    @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var startRequest = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
 
     private let player = AVPlayer()
@@ -51,6 +69,7 @@ final class PlayerEngine {
     @ObservationIgnored private var progressKey = ""
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var failObserver: NSObjectProtocol?
     @ObservationIgnored private var lastSync = Date.distantPast
     @ObservationIgnored private var pausedAt: Date?
     @ObservationIgnored private var generation = 0
@@ -103,12 +122,15 @@ final class PlayerEngine {
     var remaining: TimeInterval { max(0, duration - position) }
     var remainingAtRate: TimeInterval { remaining / Double(max(rate, 0.1)) }
 
-    var currentChapterIndex: Int? {
-        guard !chapters.isEmpty else { return nil }
-        return chapters.lastIndex { $0.start <= position + 0.25 } ?? 0
+    private func refreshChapterIndex() {
+        let index = chapters.isEmpty ? nil : chapters.lastIndex { $0.start <= position + 0.25 } ?? 0
+        if index != currentChapterIndex { currentChapterIndex = index }
     }
 
-    var currentChapter: Chapter? { currentChapterIndex.map { chapters[$0] } }
+    var currentChapter: Chapter? {
+        guard let index = currentChapterIndex, chapters.indices.contains(index) else { return nil }
+        return chapters[index]
+    }
 
     var sleepRemaining: TimeInterval? {
         if let sleepDeadline { return max(0, sleepDeadline.timeIntervalSinceNow) }
@@ -119,15 +141,20 @@ final class PlayerEngine {
     // MARK: - Loading
 
     func start(_ book: Book, model: AppModel, from startOverride: TimeInterval? = nil) async {
+        startRequest += 1
+        let request = startRequest
         if self.book?.id == book.id, startOverride == nil {
+            isLoading = false
             if !isPlaying { play() }
             return
         }
         guard let server = model.server else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer { if request == startRequest { isLoading = false } }
         do {
             let raw = try await model.tracks(for: book)
+            // Another book was chosen while this one's files were being looked up.
+            guard request == startRequest else { return }
             guard !raw.isEmpty else {
                 model.errorMessage = "This book has no playable files."
                 return
@@ -151,17 +178,6 @@ final class PlayerEngine {
         progressStore: ProgressStore, stats: StatsStore, progressKey: String, coverURL: URL?,
         localFile: (String) -> URL?
     ) {
-        if self.book != nil { syncProgress(state: "stopped") }
-        retriedWithoutMime = false
-        generation += 1
-        self.book = book
-        self.server = server
-        self.progressStore = progressStore
-        self.stats = stats
-        self.progressKey = progressKey
-        self.coverURL = coverURL
-        setSleepTimer(nil)
-
         var list: [PlayableTrack] = []
         var offset: TimeInterval = 0
         for track in raw {
@@ -176,7 +192,25 @@ final class PlayerEngine {
             ))
             offset += track.seconds
         }
-        guard !list.isEmpty else { return }
+        guard !list.isEmpty else {
+            onError?("This book has no playable files.")
+            return
+        }
+
+        if self.book != nil { syncProgress(state: "stopped") }
+        skipMimeHint = false
+        failureCount = 0
+        atEnd = false
+        pausedAt = nil
+        generation += 1
+        self.book = book
+        self.server = server
+        self.progressStore = progressStore
+        self.stats = stats
+        self.progressKey = progressKey
+        self.coverURL = coverURL
+        setSleepTimer(nil)
+
         tracks = list
         chapters = list.enumerated().map { pair in
             Chapter(id: pair.offset, title: pair.element.title, start: pair.element.start, end: pair.element.end)
@@ -212,33 +246,57 @@ final class PlayerEngine {
         return parts.joined(separator: " · ")
     }
 
-    private func itemFailed(_ item: AVPlayerItem, index: Int, localTime: TimeInterval, autoplay: Bool) {
-        guard player.currentItem === item else { return }
-        // A wrong file-type hint can make a good file fail: try once more and let AVPlayer work it out.
-        if !retriedWithoutMime, tracks.indices.contains(index), tracks[index].mimeType != nil {
-            retriedWithoutMime = true
-            loadItem(at: index, localTime: localTime, autoplay: autoplay, useMime: false)
+    private func itemFailed(_ item: AVPlayerItem, index: Int) {
+        guard player.currentItem === item, lastFailedItem !== item, tracks.indices.contains(index) else { return }
+        lastFailedItem = item
+        if Date().timeIntervalSince(lastFailure) > 60 { failureCount = 0 }
+        lastFailure = Date()
+        failureCount += 1
+        // A wrong file-type hint can make a good file fail right away: retry with AVPlayer working it out.
+        // A connection that drops mid-book just needs reopening at the current spot.
+        if failureCount <= 2 {
+            if !itemStarted { skipMimeHint.toggle() }
+            loadItem(at: index, localTime: max(0, position - tracks[index].start), autoplay: wantsPlay)
             return
         }
+        needsReload = true
         isPlaying = false
         isBuffering = false
+        wantsPlay = false
+        syncProgress(state: "paused")
+        updateNowPlaying()
         onError?("Couldn't play this book: \(Self.describe(item))")
     }
 
-    private func loadItem(at index: Int, localTime: TimeInterval, autoplay: Bool, useMime: Bool = true) {
+    private func beginSeek() -> Int {
+        seekToken += 1
+        seekPending = true
+        seekStarted = Date()
+        return seekToken
+    }
+
+    private func endSeek(_ token: Int) {
+        if token == seekToken { seekPending = false }
+    }
+
+    private func loadItem(at index: Int, localTime: TimeInterval, autoplay: Bool) {
         guard tracks.indices.contains(index) else { return }
+        wantsPlay = autoplay
+        needsReload = false
+        itemStarted = false
+        let seek = beginSeek()
         player.pause()
         let track = tracks[index]
-        let item = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: track.url, mime: useMime ? track.mimeType : nil))
+        let item = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: track.url, mime: skipMimeHint ? nil : track.mimeType))
         watchdog?.cancel()
         if autoplay, !track.url.isFileURL {
             watchdog = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled, let self, self.player.currentItem === item,
+                guard !Task.isCancelled, let self, self.player.currentItem === item, self.wantsPlay,
                       self.player.timeControlStatus != .playing, item.status != .failed else { return }
                 let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
                 let check = await PlexHTTP.probe(track.url)
-                guard self.player.currentItem === item, self.player.timeControlStatus != .playing else { return }
+                guard self.player.currentItem === item, self.wantsPlay, self.player.timeControlStatus != .playing else { return }
                 self.isBuffering = false
                 self.onError?("Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason).")
             }
@@ -246,7 +304,7 @@ final class PlayerEngine {
         item.audioTimePitchAlgorithm = .spectral
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
-            Task { @MainActor in self?.itemFailed(item, index: index, localTime: localTime, autoplay: autoplay) }
+            Task { @MainActor in self?.itemFailed(item, index: index) }
         }
 
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -255,6 +313,13 @@ final class PlayerEngine {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.trackDidEnd() }
         }
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] note in
+            guard let failed = note.object as? AVPlayerItem else { return }
+            MainActor.assumeIsolated { self?.itemFailed(failed, index: index) }
+        }
 
         player.replaceCurrentItem(with: item)
         currentTrackIndex = index
@@ -262,13 +327,17 @@ final class PlayerEngine {
         let token = generation
         Task {
             if localTime > 0.5 {
-                _ = await self.player.seek(
+                let finished = await self.player.seek(
                     to: CMTime(seconds: localTime, preferredTimescale: 1000),
                     toleranceBefore: .zero, toleranceAfter: .zero
                 )
+                if finished { self.endSeek(seek) }
+            } else {
+                self.endSeek(seek)
             }
-            guard token == self.generation, self.currentTrackIndex == index else { return }
-            if autoplay { self.startPlayback() }
+            // Paused, stopped or moved on while this file was opening: don't start it.
+            guard token == self.generation, self.player.currentItem === item, self.wantsPlay else { return }
+            if !self.isPlaying || self.player.timeControlStatus == .paused { self.startPlayback() }
         }
     }
 
@@ -290,7 +359,8 @@ final class PlayerEngine {
         guard let track = tracks.first else { return }
         let found = await Self.chapters(trackID: trackID, server: server, url: track.url, mime: track.mimeType)
         guard token == generation, found.count > 1 else { return }
-        chapters = found
+        chapters = found.clamped(to: duration)
+        if sleepMode == .endOfChapter { sleepChapterEnd = currentChapter?.end }
         updateNowPlaying()
     }
 
@@ -357,8 +427,19 @@ final class PlayerEngine {
     // MARK: - Transport
 
     func play() {
-        guard book != nil else { return }
+        guard book != nil, tracks.indices.contains(currentTrackIndex) else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
+        if atEnd {
+            pausedAt = nil
+            seek(to: 0, play: true)
+            return
+        }
+        if needsReload || player.currentItem == nil || player.currentItem?.status == .failed {
+            pausedAt = nil
+            failureCount = 0
+            loadItem(at: currentTrackIndex, localTime: max(0, position - tracks[currentTrackIndex].start), autoplay: true)
+            return
+        }
         if let pausedAt, Self.smartRewind {
             let gap = Date().timeIntervalSince(pausedAt)
             let rewind: TimeInterval = gap > 3600 ? 30 : gap > 600 ? 20 : gap > 60 ? 10 : gap > 10 ? 3 : 0
@@ -387,6 +468,8 @@ final class PlayerEngine {
 
     /// Called when music takes over: pause and hand the lock screen to the other player.
     func deactivate() {
+        wantsPlay = false
+        resumeAfterInterruption = false
         guard isActive else { return }
         if isPlaying { pause() }
         isActive = false
@@ -394,12 +477,18 @@ final class PlayerEngine {
 
     private func startPlayback() {
         activate()
+        // A sleep timer that ran out while paused must not stop playback again straight away.
+        if let sleepDeadline, sleepDeadline <= Date() { setSleepTimer(nil) }
+        wantsPlay = true
+        resumeAfterInterruption = false
         player.playImmediately(atRate: rate)
         isPlaying = true
         updateNowPlaying()
     }
 
     func pause() {
+        wantsPlay = false
+        resumeAfterInterruption = false
         player.pause()
         isPlaying = false
         pausedAt = Date()
@@ -417,11 +506,18 @@ final class PlayerEngine {
         let clamped = min(max(0, target), max(0, duration - 0.5))
         let index = trackIndex(for: clamped)
         let local = clamped - tracks[index].start
+        atEnd = false
         position = clamped
-        if index != currentTrackIndex || player.currentItem == nil {
+        if index != currentTrackIndex || player.currentItem == nil || needsReload || player.currentItem?.status == .failed {
             loadItem(at: index, localTime: local, autoplay: playAfter)
         } else {
-            player.seek(to: CMTime(seconds: local, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+            let token = beginSeek()
+            player.seek(
+                to: CMTime(seconds: local, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero
+            ) { [weak self] finished in
+                guard finished else { return }
+                Task { @MainActor in self?.endSeek(token) }
+            }
             if playAfter && !isPlaying { startPlayback() }
         }
         if let mode = sleepMode, mode == .endOfChapter { sleepChapterEnd = currentChapter?.end }
@@ -544,26 +640,50 @@ final class PlayerEngine {
     func stop() {
         syncProgress(state: "stopped")
         generation += 1
+        startRequest += 1
+        isLoading = false
+        watchdog?.cancel()
+        wantsPlay = false
+        needsReload = false
+        atEnd = false
+        resumeAfterInterruption = false
+        pausedAt = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         book = nil
         tracks = []
         chapters = []
         isPlaying = false
+        position = 0
         setSleepTimer(nil)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if isActive { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }     // leave it alone while music is playing
     }
 
     // MARK: - Periodic work
 
     private func tick() {
         guard player.currentItem != nil, tracks.indices.contains(currentTrackIndex) else { return }
+        let status = player.timeControlStatus
+        let buffering = status == .waitingToPlayAtSpecifiedRate
+        if isBuffering != buffering { isBuffering = buffering }
+        if seekPending {
+            // Arrived (or, as a safety net, the seek never reported back): trust the player's time again.
+            let arrived = abs(tracks[currentTrackIndex].start + player.currentTime().seconds - position) < 3
+            guard status == .playing, arrived || Date().timeIntervalSince(seekStarted) > 5 else {
+                checkSleepTimer()
+                return
+            }
+            seekPending = false
+        }
         let previousPosition = position
         let local = player.currentTime().seconds
-        if local.isFinite { position = tracks[currentTrackIndex].start + local }
-        isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if local.isFinite {
+            let now = tracks[currentTrackIndex].start + max(0, local)
+            if now != position { position = now }
+        }
+        if status == .playing { itemStarted = true }
         let moved = position - previousPosition
-        if isPlaying, !isBuffering, moved > 0, moved < 3 { stats?.add(moved, bookKey: progressKey, position: position) }
+        if isPlaying, !buffering, moved > 0, moved < 3 { stats?.add(moved, bookKey: progressKey, position: position) }
         checkSleepTimer()
         if isPlaying, Date().timeIntervalSince(lastSync) > 15 { syncProgress(state: "playing") }
         if let index = currentChapterIndex, index != nowPlayingChapter {
@@ -577,14 +697,14 @@ final class PlayerEngine {
         if let sleepDeadline {
             let left = sleepDeadline.timeIntervalSinceNow
             if left <= 0 {
-                setSleepTimer(nil)
                 pause()
+                setSleepTimer(nil)
             } else if left < 10 {
                 player.volume = Float(left / 10)
             }
         } else if let sleepChapterEnd, position >= sleepChapterEnd - 0.4 {
-            setSleepTimer(nil)
             pause()
+            setSleepTimer(nil)
         }
     }
 
@@ -597,7 +717,11 @@ final class PlayerEngine {
             loadItem(at: currentTrackIndex + 1, localTime: 0, autoplay: true)
         } else {
             isPlaying = false
+            wantsPlay = false
+            atEnd = true
             position = duration
+            stats?.flush()
+            if sleepMode != nil { setSleepTimer(nil) }
             progressStore?.update(progressKey, position: duration, duration: duration, finished: true)
             updateNowPlaying()
         }
@@ -607,7 +731,7 @@ final class PlayerEngine {
         guard book != nil, tracks.indices.contains(currentTrackIndex) else { return }
         lastSync = Date()
         stats?.flush()
-        progressStore?.update(progressKey, position: position, duration: duration)
+        progressStore?.update(progressKey, position: position, duration: duration, finished: atEnd)
         guard let server else { return }
         let track = tracks[currentTrackIndex]
         let local = max(0, position - track.start)
@@ -711,12 +835,13 @@ final class PlayerEngine {
                 switch type {
                 case .began?:
                     if self.isPlaying {
-                        self.isPlaying = false
-                        self.pausedAt = Date()
-                        self.updateNowPlaying()
+                        self.pause()
+                        self.resumeAfterInterruption = true
                     }
                 case .ended?:
-                    if options?.contains(.shouldResume) == true, self.isActive { self.play() }
+                    // Only pick up again if it was playing when the call or alarm came in.
+                    if options?.contains(.shouldResume) == true, self.isActive, self.resumeAfterInterruption { self.play() }
+                    self.resumeAfterInterruption = false
                 default:
                     break
                 }

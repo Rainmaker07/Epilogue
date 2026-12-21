@@ -39,6 +39,15 @@ final class MusicEngine {
     private final class WeakItem { weak var item: AVPlayerItem?; init(_ item: AVPlayerItem) { self.item = item } }
     @ObservationIgnored private var statusObservers: [(item: WeakItem, token: NSKeyValueObservation)] = []
     @ObservationIgnored private var retriedTrackID: String?
+    @ObservationIgnored private var failuresInARow = 0
+    /// Seconds played since the song was last opened; a while without trouble means the connection is fine again.
+    @ObservationIgnored private var playedSinceLoad: TimeInterval = 0
+    @ObservationIgnored private var artworkThumb: String?
+    @ObservationIgnored private var resumeAfterInterruption = false
+    // While a seek is under way the player still reports the old time (or 0), so `position` keeps the target.
+    @ObservationIgnored private var seekToken = 0
+    @ObservationIgnored private var seekPending = false
+    @ObservationIgnored private var seekStarted = Date.distantPast
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var queueUpdated: Date?
     @ObservationIgnored private var restoring = false
@@ -93,6 +102,7 @@ final class MusicEngine {
     func playNext(_ tracks: [MusicTrack]) {
         guard !tracks.isEmpty else { return }
         if queue.isEmpty { play(tracks); return }
+        settleFade()
         let entries = tracks.map { QueueEntry(track: $0) }
         queue.insert(contentsOf: entries, at: index + 1)
         original.append(contentsOf: entries)
@@ -105,29 +115,38 @@ final class MusicEngine {
         let entries = tracks.map { QueueEntry(track: $0) }
         queue.append(contentsOf: entries)
         original.append(contentsOf: entries)
-        prepareNext()
+        // The song after this one is unchanged, so keep what's already loaded for it.
+        if fading || (nextItem != nil && nextIndex == index + 1) { queueChanged() } else { prepareNext() }
     }
 
     func removeUpNext(at offsets: IndexSet) {
-        let removed = offsets.map { index + 1 + $0 }.sorted(by: >)
-        for position in removed where queue.indices.contains(position) {
-            let id = queue[position].id
-            queue.remove(at: position)
-            original.removeAll { $0.id == id }
-        }
+        let upcoming = upNext
+        var removed = Set(offsets.filter { upcoming.indices.contains($0) }.map { upcoming[$0].id })
+        settleFade()    // may move on to the next song, so the songs were looked up first
+        guard queue.indices.contains(index) else { return }
+        let currentID = queue[index].id
+        removed.remove(currentID)
+        queue.removeAll { removed.contains($0.id) }
+        original.removeAll { removed.contains($0.id) }
+        index = queue.firstIndex { $0.id == currentID } ?? 0
         prepareNext()
     }
 
     func moveUpNext(from source: IndexSet, to destination: Int) {
         var upcoming = upNext
         upcoming.move(fromOffsets: source, toOffset: destination)
-        queue = Array(queue[...index]) + upcoming
+        settleFade()
+        guard queue.indices.contains(index) else { return }
+        let played = Array(queue[...index])
+        let done = Set(played.map(\.id))
+        queue = played + upcoming.filter { !done.contains($0.id) }
         prepareNext()
     }
 
     func clearUpNext() {
-        guard !queue.isEmpty else { return }
-        queue = Array(queue[...min(index, max(0, queue.count - 1))])
+        settleFade()
+        guard queue.indices.contains(index) else { return }
+        queue = Array(queue[...index])
         original = queue
         prepareNext()
     }
@@ -146,10 +165,16 @@ final class MusicEngine {
         original = []
         currentItem = nil
         nextItem = nil
+        nextIndex = nil
         isPlaying = false
+        isBuffering = false
+        seekPending = false
+        resumeAfterInterruption = false
+        watchdog?.cancel()
         position = 0
         lyrics = nil
         artwork = nil
+        artworkThumb = nil
         if isActive { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
         queueChanged()
     }
@@ -158,8 +183,9 @@ final class MusicEngine {
 
     func play() {
         guard current != nil else { return }
-        if currentItem == nil {
-            // A queue restored from this or another device: start it from the saved spot.
+        resumeAfterInterruption = false
+        if currentItem == nil || currentItem?.status == .failed {
+            // A queue restored from this or another device, or a song that failed: start it from the saved spot.
             load(at: index, autoplay: true, startAt: position)
             return
         }
@@ -174,6 +200,7 @@ final class MusicEngine {
         settleFade()
         players.forEach { $0.pause() }
         isPlaying = false
+        resumeAfterInterruption = false
         updateNowPlaying()
         model.stats.flush()
         queueChanged()
@@ -204,8 +231,24 @@ final class MusicEngine {
         settleFade()
         let target = min(max(0, time), max(0, duration - 0.3))
         position = target
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        if currentItem != nil { seekPlayer(to: target) }
         updateNowPlaying()
+    }
+
+    private func seekPlayer(to target: TimeInterval) {
+        seekToken += 1
+        seekPending = true
+        seekStarted = Date()
+        let token = seekToken
+        player.seek(
+            to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero
+        ) { [weak self] finished in
+            guard finished else { return }
+            Task { @MainActor in
+                guard let self, self.seekToken == token else { return }
+                self.seekPending = false
+            }
+        }
     }
 
     /// Re-prepares the next song after a playback setting (such as crossfade) changes.
@@ -223,7 +266,9 @@ final class MusicEngine {
         guard value != shuffle else { return }
         shuffle = value
         UserDefaults.standard.set(value, forKey: "music.shuffle")
-        guard reorder, let currentEntry = queue.indices.contains(index) ? queue[index] : nil else { return }
+        guard reorder else { return }
+        settleFade()
+        guard let currentEntry = queue.indices.contains(index) ? queue[index] : nil else { return }
         if value {
             original = queue
             var rest = Array(queue[(index + 1)...])
@@ -247,20 +292,24 @@ final class MusicEngine {
         generation += 1
         players.forEach { $0.pause(); $0.removeAllItems() }
         index = newIndex
+        currentItem = nil
         nextItem = nil
         nextIndex = nil
+        seekPending = false
+        playedSinceLoad = 0
+        position = max(0, startAt)
+        watchdog?.cancel()
         guard let track = current, let item = makeItem(for: track) else {
             model.errorMessage = "Couldn't play this song. Check your Plex connection."
             isPlaying = false
+            isBuffering = false
+            updateNowPlaying()
             return
         }
         currentItem = item
         player.volume = volume(for: track)
         player.insert(item, after: nil)
-        position = max(0, startAt)
-        if startAt > 1 {
-            player.seek(to: CMTime(seconds: startAt, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
+        if startAt > 1 { seekPlayer(to: startAt) }
         listened = 0
         startedAt = Date()
         // Let this song get going before the next one starts loading, so the server isn't hit with two requests at once.
@@ -275,15 +324,14 @@ final class MusicEngine {
         if autoplay { player.play() }
         isPlaying = autoplay
         trackDidStart(track)
-        watchdog?.cancel()
         if autoplay, let streamURL = PlexStreamLoader.realURL(of: item.asset), !streamURL.isFileURL {
             watchdog = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled, let self, self.currentItem === item,
+                guard !Task.isCancelled, let self, self.currentItem === item, self.isPlaying,
                       self.player.timeControlStatus != .playing, item.status != .failed else { return }
                 let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
                 let check = await PlexHTTP.probe(streamURL)
-                guard self.currentItem === item, self.player.timeControlStatus != .playing else { return }
+                guard self.currentItem === item, self.isPlaying, self.player.timeControlStatus != .playing else { return }
                 self.model.errorMessage = "Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason)."
             }
         }
@@ -323,17 +371,18 @@ final class MusicEngine {
     /// Queues the following song so it starts without a gap (or waits on the second player for a crossfade).
     private func prepareNext() {
         queueChanged()
-        guard currentItem != nil else { return }
+        // During a crossfade the next song is already playing; it's prepared again once the fade is done.
+        guard let currentItem, !fading else { return }
         if let nextItem, player.items().contains(nextItem) { player.remove(nextItem) }
         idle.pause()
         idle.removeAllItems()
         nextItem = nil
         nextIndex = nil
         nextOnIdle = false
-        guard !fading, let candidate = computeNextIndex(), let item = makeItem(for: queue[candidate].track) else { return }
+        guard let candidate = computeNextIndex(), let item = makeItem(for: queue[candidate].track) else { return }
         nextIndex = candidate
         nextItem = item
-        if Self.crossfadeSeconds > 0 {
+        if Self.crossfadeSeconds > 0 || !player.items().contains(currentItem) {
             nextOnIdle = true
             idle.volume = 0
             idle.insert(item, after: nil)
@@ -348,12 +397,14 @@ final class MusicEngine {
         currentItem = item
         nextItem = nil
         nextIndex = nil
+        seekPending = false
         position = 0
-        listened = 0
         startedAt = Date()
         if let track = current { player.volume = volume(for: track) }
         prepareNext()
         if let track = current { trackDidStart(track) }
+        // The next song may have failed to load while this one was still playing.
+        if item.status == .failed { itemDidFail(item) }
     }
 
     private func beginCrossfade(length: TimeInterval) {
@@ -416,38 +467,74 @@ final class MusicEngine {
             } else {
                 beginCrossfade(length: 0)                   // crossfade never started (for example after a seek)
             }
+        } else if let following = computeNextIndex() {
+            load(at: following, autoplay: isPlaying)        // the next song wasn't prepared yet
         } else {
             // End of the queue: get ready to play from the top.
             isPlaying = false
-            finishCurrentTrack()
             load(at: 0, autoplay: false)
         }
     }
 
     private func itemDidFail(_ item: AVPlayerItem, detail: String? = nil) {
         guard item === currentItem else { return }
-        // A connection hiccup at the start of a song is common: try the same song once more before giving up.
+        let wasPlaying = isPlaying
+        // A connection hiccup is common: try the same song once more before giving up.
         if let track = current, retriedTrackID != track.id {
             retriedTrackID = track.id
-            load(at: index, autoplay: true, startAt: position)
+            let heard = listened, began = startedAt
+            listened = 0        // it's still the same listen, so don't scrobble it twice
+            load(at: index, autoplay: wasPlaying, startAt: position)
+            listened = heard
+            startedAt = began
             return
         }
+        failuresInARow += 1
         model.errorMessage = "“\(current?.title ?? "This song")” can't be played: \(detail ?? PlayerEngine.describe(item))"
-        next()
+        if wasPlaying, failuresInARow < 3 {
+            next()
+        } else {
+            // Several songs in a row failed, so it's the connection: stop here instead of racing through the queue.
+            failuresInARow = 0
+            retriedTrackID = nil
+            generation += 1
+            cancelFade()
+            players.forEach { $0.pause(); $0.removeAllItems() }
+            currentItem = nil       // play() opens the song again at the same spot
+            nextItem = nil
+            nextIndex = nil
+            isPlaying = false
+            isBuffering = false
+            updateNowPlaying()
+        }
     }
 
     // MARK: - Periodic work
 
     private func tick() {
-        guard current != nil else { return }
-        let time = player.currentTime().seconds
-        if time.isFinite { position = time }
-        isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate && isPlaying
+        guard current != nil, currentItem != nil else { return }
+        let status = player.timeControlStatus
+        let buffering = status == .waitingToPlayAtSpecifiedRate && isPlaying
+        if isBuffering != buffering { isBuffering = buffering }
+        if seekPending, status == .playing {
+            // Arrived (or, as a safety net, the seek never reported back): trust the player's time again.
+            let arrived = abs(player.currentTime().seconds - position) < 3
+            if arrived || Date().timeIntervalSince(seekStarted) > 5 { seekPending = false }
+        }
+        if !seekPending {
+            let time = player.currentTime().seconds
+            if time.isFinite, time != position { position = time }
+        }
         guard isPlaying else { return }
         syncCounter += 0.5
         if syncCounter >= 30 { syncCounter = 0; queueChanged() }
-        listened += 0.5
-        if !isBuffering { model.stats.add(0.5, bookKey: "music:listening") }
+        if status == .playing {
+            listened += 0.5
+            model.stats.add(0.5, bookKey: "music:listening")
+            playedSinceLoad += 0.5
+            if playedSinceLoad > 10 { failuresInARow = 0; retriedTrackID = nil }
+        }
+        guard !seekPending else { return }
         let fade = min(Self.crossfadeSeconds, duration / 3)
         if fade > 0, !fading, nextOnIdle, nextItem != nil, duration > 0, duration - position <= fade, position > 1 {
             beginCrossfade(length: fade)
@@ -464,6 +551,9 @@ final class MusicEngine {
     // MARK: - Scrobbling
 
     private func finishCurrentTrack() {
+        // Reset right away so a song can never be counted twice.
+        let listened = self.listened
+        self.listened = 0
         guard let track = current, track.duration > 30 else { return }
         if listened >= min(track.duration / 2, 240) {
             model.lastfm.scrobble(track, startedAt: startedAt)
@@ -475,16 +565,19 @@ final class MusicEngine {
     }
 
     private func trackDidStart(_ track: MusicTrack) {
-        model.lastfm.nowPlaying(track)
-        updateNowPlaying()
+        if isPlaying { model.lastfm.nowPlaying(track) }
         loadArtwork(for: track)
+        updateNowPlaying()
         loadLyrics(for: track)
     }
 
     // MARK: - Artwork and lyrics
 
     private func loadArtwork(for track: MusicTrack) {
+        // Songs of one album share a cover: keep it instead of flashing an empty one.
+        if artwork != nil, artworkThumb == track.thumb { return }
         artwork = nil
+        artworkThumb = track.thumb
         guard let url = model.imageURL(track.thumb, size: 1024) else { return }
         let id = track.id
         Task {
@@ -581,8 +674,10 @@ final class MusicEngine {
         UserDefaults.standard.set(shuffle, forKey: "music.shuffle")
         UserDefaults.standard.set(repeatMode.rawValue, forKey: "music.repeat")
         queueUpdated = snapshot.updated
+        seekPending = false
         lyrics = nil
         artwork = nil
+        artworkThumb = nil
     }
 
     // MARK: - System integration
@@ -673,9 +768,14 @@ final class MusicEngine {
                 guard let self, self.isActive else { return }
                 switch type {
                 case .began?:
-                    if self.isPlaying { self.pause() }
+                    if self.isPlaying {
+                        self.pause()
+                        self.resumeAfterInterruption = true
+                    }
                 case .ended?:
-                    if options?.contains(.shouldResume) == true { self.play() }
+                    // Only pick up again if it was playing when the call or alarm came in.
+                    if options?.contains(.shouldResume) == true, self.resumeAfterInterruption { self.play() }
+                    self.resumeAfterInterruption = false
                 default:
                     break
                 }

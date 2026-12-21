@@ -23,12 +23,16 @@ final class AppModel {
     private(set) var servers: [PlexResource] = []
     private(set) var sections: [PlexDirectory] = []
     private(set) var books: [Book] = [] {
-        didSet { bookIndex = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }); seriesCache = nil; recentCache = nil }
+        didSet { bookIndex = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }); seriesCache = nil; recentCache = nil; continueCache = nil; genreCache = nil; authorCounts = nil }
     }
     @ObservationIgnored private var bookIndex: [String: Book] = [:]
     @ObservationIgnored private var authorIndex: [String: Author] = [:]
     @ObservationIgnored private var seriesCache: [SeriesGroup]?
     @ObservationIgnored private var recentCache: [Book]?
+    @ObservationIgnored private var continueCache: [Book]?
+    @ObservationIgnored private var continueRevision = -1
+    @ObservationIgnored private var genreCache: [String]?
+    @ObservationIgnored private var authorCounts: [String: Int]?
     private(set) var authors: [Author] = [] {
         didSet { authorIndex = Dictionary(authors.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
     }
@@ -49,12 +53,19 @@ final class AppModel {
     private(set) var playlistGroups: [SeriesGroup] = []
 
     @ObservationIgnored private var albums: [PlexMetadata] = []
+    @ObservationIgnored private var artists: [PlexMetadata] = []
+    @ObservationIgnored private var lastWidgetBooks: [WidgetBook] = []
+    /// A book is about to be marked as finished or unplayed (the player lets go of it, or it would save its old position over the change).
+    @ObservationIgnored var onMarkBook: ((String) -> Void)?
+    /// The account or server is being left: players have to stop.
+    @ObservationIgnored var onLeaveServer: (() -> Void)?
     @ObservationIgnored private var accountToken: String?
     private let defaults = UserDefaults.standard
 
     init() {
         cloud = CloudSync(overlays: overlays, progress: progress, bookmarks: bookmarks, stats: stats)
         cloud.onRemoteChange = { [weak self] in self?.rebuildBooks() }
+        music.onError = { [weak self] message in self?.errorMessage = message }
         indexer.onNarratorsChanged = { [weak self] in self?.rebuildBooks() }
     }
 
@@ -76,12 +87,13 @@ final class AppModel {
         libraryIDs = storedLibraryIDs(defaults, idsKey: "plex.libraryIDs", legacyKey: "plex.libraryID")
         libraryTitles = defaults.stringArray(forKey: "plex.libraryTitles")
             ?? defaults.string(forKey: "plex.libraryTitle").map { [$0] } ?? []
-        phase = libraryIDs.isEmpty ? .choosingLibrary : .ready
-        if phase == .ready {
-            loadCachedLibrary()
+        if !libraryIDs.isEmpty {
+            await loadCachedLibrary()
             Task { await loadPlaylistGroups(preferCache: true) }
         }
-        await music.loadCached()
+        phase = libraryIDs.isEmpty ? .choosingLibrary : .ready
+        // Music can be a much bigger library: it loads alongside instead of holding up the audiobooks.
+        Task { await music.loadCached() }
         if isOnline { await reconnectIfNeeded() }
         if phase == .ready { await refresh() } else { await loadSections() }
     }
@@ -95,6 +107,7 @@ final class AppModel {
     }
 
     func signOut() {
+        leaveServer()
         LibraryDiskCache.clear()
         Task { await ImagePipeline.shared.clear() }
         Keychain.set(nil, for: "plex.accountToken")
@@ -104,13 +117,34 @@ final class AppModel {
         user = nil
         server = nil
         music.server = nil
-        mode = .audiobooks
+        servers = []
+        setMode(.audiobooks)
         libraryIDs = []
         libraryTitles = []
+        SharedStorage.saveSnapshot(WidgetSnapshot(books: [], updated: Date()))
+        WidgetCenter.shared.reloadAllTimelines()
+        phase = .signedOut
+    }
+
+    /// Clears everything that belongs to the current server, so nothing of it shows up on the next one.
+    private func leaveServer() {
+        onLeaveServer?()
+        indexer.cancel()
+        clearLibrary()
+        sections = []
+        music.clear()
+    }
+
+    private func clearLibrary() {
         books = []
         authors = []
         albums = []
-        phase = .signedOut
+        artists = []
+        authorRemap = [:]
+        playlistGroups = []
+        plexFractions = [:]
+        lastWidgetBooks = []
+        lastRefresh = .distantPast
     }
 
     // MARK: - Server & library selection
@@ -138,9 +172,12 @@ final class AppModel {
             baseURL: url,
             token: resource.accessToken ?? accountToken
         )
+        if server?.machineIdentifier != connected.machineIdentifier { leaveServer() } else { clearLibrary() }
         save(server: connected)
         libraryIDs = []
         libraryTitles = []
+        defaults.removeObject(forKey: "plex.libraryTitle")
+        defaults.removeObject(forKey: "plex.libraryTitles")
         defaults.removeObject(forKey: "plex.libraryID")
         defaults.removeObject(forKey: "plex.libraryIDs")
         phase = .choosingLibrary
@@ -165,8 +202,7 @@ final class AppModel {
         defaults.set(libraryTitles, forKey: "plex.libraryTitles")
         defaults.removeObject(forKey: "plex.libraryID")
         defaults.removeObject(forKey: "plex.libraryTitle")
-        books = []
-        authors = []
+        clearLibrary()
         phase = .ready
         await refresh()
     }
@@ -232,21 +268,27 @@ final class AppModel {
     }
 
     /// Shows the last saved copy of the library immediately, with no network needed.
-    func loadCachedLibrary() {
+    func loadCachedLibrary() async {
         guard let server, !libraryIDs.isEmpty, albums.isEmpty else { return }
+        let ids = libraryIDs
         var cachedAlbums: [PlexMetadata] = []
         var cachedArtists: [PlexMetadata] = []
-        for id in libraryIDs {
-            guard let a = server.cachedItems("\(id)-type\(PlexServer.MetadataType.album.rawValue)"),
-                  let b = server.cachedItems("\(id)-type\(PlexServer.MetadataType.artist.rawValue)") else { return }
+        for id in ids {
+            async let albumList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.album.rawValue)")
+            async let artistList = server.cachedItemsAsync("\(id)-type\(PlexServer.MetadataType.artist.rawValue)")
+            guard let a = await albumList, let b = await artistList else { return }
             cachedAlbums += a
             cachedArtists += b
         }
+        guard albums.isEmpty, ids == libraryIDs else { return }
         apply(albums: PlexServer.unique(cachedAlbums), artists: PlexServer.unique(cachedArtists))
     }
 
     private func apply(albums newAlbums: [PlexMetadata], artists newArtists: [PlexMetadata]) {
+        // Nothing changed on the server: leave the screens alone.
+        if newAlbums == albums, newArtists == artists { updateWidgets(); return }
         albums = newAlbums
+        artists = newArtists
         // The same author in several libraries is shown once.
         var byName: [String: String] = [:]
         var remap: [String: String] = [:]
@@ -274,20 +316,25 @@ final class AppModel {
         guard let server, !libraryIDs.isEmpty else { return }
         if !force, Date().timeIntervalSince(lastRefresh) < 120 { return }
         if !isOnline {
-            loadCachedLibrary()
+            await loadCachedLibrary()
             return
         }
+        let ids = libraryIDs
         isRefreshing = true
         lastRefresh = Date()
         defer { isRefreshing = false }
         do {
-            let (newAlbums, newArtists) = try await server.albumsAndArtists(sections: libraryIDs)
+            let (newAlbums, newArtists) = try await server.albumsAndArtists(sections: ids)
+            // Another library or server was chosen while this was loading.
+            guard ids == libraryIDs, server.machineIdentifier == self.server?.machineIdentifier else { return }
             apply(albums: newAlbums, artists: newArtists)
             prefetchCovers()
             indexer.refresh(model: self, force: false)
             Task { await loadPlaylistGroups() }
             Task { await loadPlexProgress() }
         } catch {
+            guard ids == libraryIDs else { return }
+            lastRefresh = .distantPast      // try again the next time the app opens
             if books.isEmpty { errorMessage = error.localizedDescription }
         }
     }
@@ -316,6 +363,9 @@ final class AppModel {
             )
             return (item, imageURL(book.thumb, size: 300))
         }
+        // Widgets may only refresh so many times a day, so only do it when there's something new.
+        guard entries.map({ $0.0 }) != lastWidgetBooks else { return }
+        lastWidgetBooks = entries.map { $0.0 }
         Task {
             for (item, url) in entries {
                 guard let name = item.cover, !SharedStorage.coverExists(name), let url else { continue }
@@ -328,23 +378,34 @@ final class AppModel {
 
     /// Reloads one book with its full metadata (list responses truncate tags).
     func reloadBook(_ id: String) async {
-        guard isOnline, let server, let fresh = try? await server.metadata(id) else { return }
+        guard isOnline, let server, let fresh = try? await server.metadata(id),
+              server.machineIdentifier == self.server?.machineIdentifier else { return }
         if let index = albums.firstIndex(where: { $0.ratingKey == id }) {
+            guard albums[index] != fresh else { return }
             albums[index] = fresh
         } else {
             albums.append(fresh)
         }
-        rebuildBooks()
+        // Usually only this book changed: swap it in place instead of rebuilding and sorting the whole library.
+        let updated = makeBook(fresh)
+        if let index = books.firstIndex(where: { $0.id == id }), books[index].sortTitle == updated.sortTitle {
+            if books[index] != updated { books[index] = updated }
+        } else {
+            rebuildBooks()
+        }
+    }
+
+    private func makeBook(_ item: PlexMetadata) -> Book {
+        var book = Book(plex: item, overlay: overlays.overlay(for: key(item.ratingKey)))
+        book.embeddedNarrators = indexer.embeddedNarrators[item.ratingKey] ?? []
+        if let id = book.authorID, let primary = authorRemap[id] { book.authorID = primary }
+        return book
     }
 
     func rebuildBooks() {
-        books = albums.map {
-            var book = Book(plex: $0, overlay: overlays.overlay(for: key($0.ratingKey)))
-            book.embeddedNarrators = indexer.embeddedNarrators[$0.ratingKey] ?? []
-            if let id = book.authorID, let primary = authorRemap[id] { book.authorID = primary }
-            return book
-        }
+        let built = albums.map(makeBook)
             .sorted { $0.sortTitle.localizedStandardCompare($1.sortTitle) == .orderedAscending }
+        if built != books { books = built }
     }
 
     func key(_ ratingKey: String) -> String {
@@ -361,6 +422,16 @@ final class AppModel {
     func author(_ id: String) -> Author? { _ = authors; return authorIndex[id] }
     func books(byAuthor id: String) -> [Book] {
         books.filter { $0.authorID == id }.sorted(by: Self.seriesOrder)
+    }
+
+    /// Number of books per author, counted once until the library changes.
+    func bookCount(byAuthor id: String) -> Int {
+        let list = books
+        if let authorCounts { return authorCounts[id] ?? 0 }
+        var counts: [String: Int] = [:]
+        for book in list { if let author = book.authorID { counts[author, default: 0] += 1 } }
+        authorCounts = counts
+        return counts[id] ?? 0
     }
 
     /// Series groups, cached until the library changes (grouping and sorting the whole library is not free).
@@ -387,9 +458,17 @@ final class AppModel {
     func loadPlaylistGroups(preferCache: Bool = false) async {
         guard let server else { return }
         let playlists = (try? await server.cachedPlaylists(preferCache: preferCache)) ?? []
+        let ids = libraryIDs
+        // Song playlists (often thousands of items) are remembered, so they aren't fetched again on every refresh.
+        let skipKey = "plex.songPlaylists"
+        let known = Set(defaults.stringArray(forKey: skipKey) ?? [])
+        var skipped: [String] = []
         var groups: [SeriesGroup] = []
         for playlist in playlists {
-            let items = (try? await server.cachedPlaylistItems(playlist.ratingKey, preferCache: preferCache)) ?? []
+            let stamp = [server.machineIdentifier, playlist.ratingKey, "\(playlist.updatedAt ?? 0)",
+                         "\(playlist.leafCount ?? 0)", ids.joined(separator: ",")].joined(separator: "|")
+            if known.contains(stamp) { skipped.append(stamp); continue }
+            guard let items = try? await server.cachedPlaylistItems(playlist.ratingKey, preferCache: preferCache) else { continue }
             var seen = Set<String>()
             var ordered: [Book] = []
             var matched = 0
@@ -401,8 +480,12 @@ final class AppModel {
             // Playlists of songs from the music library don't match any book and are left out.
             if !ordered.isEmpty, matched * 2 >= items.count {
                 groups.append(SeriesGroup(name: playlist.title, books: ordered, isPlaylist: true))
+            } else if ordered.isEmpty, !items.isEmpty, !books.isEmpty {
+                skipped.append(stamp)
             }
         }
+        guard ids == libraryIDs, server.machineIdentifier == self.server?.machineIdentifier else { return }
+        if !playlists.isEmpty { defaults.set(skipped, forKey: skipKey) }
         playlistGroups = groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -445,22 +528,30 @@ final class AppModel {
     }
 
     /// Progress read from Plex (what other devices played), used when there is no local record.
-    private(set) var plexFractions: [String: Double] = [:]
+    private(set) var plexFractions: [String: Double] = [:] { didSet { continueCache = nil } }
 
     func notePlexProgress(_ id: String, tracks: [PlexMetadata]) {
         let total = tracks.reduce(0) { $0 + $1.seconds }
         guard total > 0 else { return }
         var done = 0.0
         for track in tracks {
-            if (track.viewCount ?? 0) > 0 { done += track.seconds }
-            else { done += TimeInterval(track.viewOffset ?? 0) / 1000 }
+            // A position inside the file wins: it's being listened to again.
+            if let offset = track.viewOffset, offset > 0 { done += TimeInterval(offset) / 1000 }
+            else if (track.viewCount ?? 0) > 0 { done += track.seconds }
         }
-        plexFractions[id] = min(1, done / total)
+        let fraction = min(1, done / total)
+        if plexFractions[id] != fraction { plexFractions[id] = fraction }
     }
 
     func progressFraction(_ book: Book) -> Double {
-        if book.isFinished { return 1 }
-        if let record = progress.record(for: key(book.id)) {
+        let record = progress.record(for: key(book.id))
+        if book.isFinished {
+            // Plex keeps a finished book marked as played. Started again on this device since then: show the new progress.
+            if let record, !record.finished, record.position > 0,
+               record.updatedAt > (book.lastViewedAt ?? .distantPast).addingTimeInterval(-120) { return record.fraction }
+            return 1
+        }
+        if let record {
             return record.finished ? 1 : record.fraction
         }
         if book.trackCount <= 1, let fraction = plexFractions[book.id] { return fraction }
@@ -485,7 +576,18 @@ final class AppModel {
         return max(0, record.duration - record.position)
     }
 
+    /// Started, unfinished books, last played first. Cached, because the mini player and widgets ask for it all the time.
     var continueListening: [Book] {
+        // Read these even when the cache answers, so views keep following them.
+        _ = books; _ = plexFractions; _ = progress.records
+        if let continueCache, continueRevision == progress.revision { return continueCache }
+        let built = startedBooks()
+        continueCache = built
+        continueRevision = progress.revision
+        return built
+    }
+
+    private func startedBooks() -> [Book] {
         books.filter { book in
             let fraction = progressFraction(book)
             return fraction < 0.995 && (fraction > 0 || book.lastViewedAt != nil)
@@ -502,7 +604,11 @@ final class AppModel {
     }
 
     var genres: [String] {
-        Array(Set(books.flatMap(\.genres))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let list = books
+        if let genreCache { return genreCache }
+        let built = Array(Set(list.flatMap(\.genres))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        genreCache = built
+        return built
     }
 
     var narrators: [String] {
@@ -510,7 +616,7 @@ final class AppModel {
     }
 
     var recentlyAdded: [Book] {
-        Array(books.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }.prefix(20))
+        Array(recentlyAddedBooks.prefix(20))
     }
 
     // MARK: - Playback support
@@ -555,6 +661,7 @@ final class AppModel {
 
     func setFinished(_ book: Book, finished: Bool) async {
         guard let server else { return }
+        onMarkBook?(book.id)
         do {
             if finished {
                 try await server.scrobble(book.id)
@@ -580,7 +687,7 @@ final class AppModel {
         tracks: [PlexMetadata]
     ) async throws {
         guard let server else { throw PlexError.notSignedIn }
-        let section = book.sectionID ?? libraryID ?? ""
+        let section = await sectionID(of: book.id, known: book.sectionID)
 
         var edit = PlexEdit()
         if draft.title != book.title { edit.set("title", draft.title) }
@@ -612,14 +719,27 @@ final class AppModel {
         await reloadBook(book.id)
     }
 
+    /// The library an item is in. Plex's lists don't always say, and with several libraries a guess could be wrong.
+    private func sectionID(of id: String, known: String?) async -> String {
+        if let known { return known }
+        if libraryIDs.count > 1, let server, let item = try? await server.metadata(id), let section = item.librarySectionID {
+            return section
+        }
+        return libraryID ?? ""
+    }
+
     func saveAuthor(_ author: Author, name: String, sortName: String, summary: String, photoData: Data?) async throws {
         guard let server else { throw PlexError.notSignedIn }
         var edit = PlexEdit()
         if name != author.name { edit.set("title", name) }
         if sortName != author.sortName { edit.set("titleSort", sortName) }
         if summary != author.summary { edit.set("summary", summary) }
-        try await server.edit(section: libraryID ?? "", type: .artist, id: author.id, edit)
-        if let photoData { try await server.uploadPoster(id: author.id, imageData: photoData) }
+        // An author with books in several libraries exists once in each: change them all.
+        for id in [author.id] + authorRemap.filter({ $0.value == author.id }).map(\.key) {
+            let known = artists.first { $0.ratingKey == id }?.librarySectionID
+            try await server.edit(section: await sectionID(of: id, known: known), type: .artist, id: id, edit)
+            if let photoData { try await server.uploadPoster(id: id, imageData: photoData) }
+        }
         await refresh()
     }
 }

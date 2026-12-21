@@ -20,7 +20,10 @@ final class NetworkMonitor {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             NetworkMonitor.flag.withLock { $0 = online }
-            Task { @MainActor in self?.isOnline = online }
+            Task { @MainActor in
+                guard let self, self.isOnline != online else { return }
+                self.isOnline = online
+            }
         }
         monitor.start(queue: DispatchQueue(label: "epilogue.network"))
     }

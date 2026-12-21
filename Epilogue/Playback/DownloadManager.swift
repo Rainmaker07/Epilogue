@@ -87,10 +87,10 @@ final class DownloadManager {
         failures[key] = nil
         cancelled.remove(key)
         active[key] = 0
+        var entry = Entry(title: title, files: [:], bytes: 0, completed: false, quality: quality > 0 ? quality : nil)
         do {
             let tracks = try await loadTracks()
             let totalSeconds = max(1, tracks.reduce(0) { $0 + $1.seconds })
-            var entry = Entry(title: title, files: [:], bytes: 0, completed: false, quality: quality > 0 ? quality : nil)
             var doneSeconds: TimeInterval = 0
             for track in tracks {
                 guard let part = track.part, !cancelled.contains(key) else { continue }
@@ -98,7 +98,11 @@ final class DownloadManager {
                 let stem = "\(key.replacingOccurrences(of: ":", with: "_"))_\(track.ratingKey)"
                 let weight = track.seconds / totalSeconds
                 let base = doneSeconds / totalSeconds
-                let progress: (Double) -> Void = { fraction in self.active[key] = base + fraction * weight }
+                let progress: (Double) -> Void = { fraction in
+                    let value = base + fraction * weight
+                    // Small steps only, so a long download doesn't keep redrawing the lists that show it.
+                    if let shown = self.active[key], abs(value - shown) >= 0.005 { self.active[key] = value }
+                }
                 var name = "\(stem).\(originalExt)"
                 if quality > 0 {
                     let converted = "\(stem)_\(quality).mp3"
@@ -130,13 +134,16 @@ final class DownloadManager {
             }
             if cancelled.contains(key) {
                 removeFiles(entry)
+            } else if entry.files.isEmpty {
+                failures[key] = "There were no files to download."
             } else {
                 entry.completed = true
                 entries[key] = entry
                 persist()
             }
         } catch {
-            if !cancelled.contains(key) { failures[key] = error.localizedDescription }
+            // After a failure the finished files stay, so trying again continues from there; a cancel cleans them up.
+            if cancelled.contains(key) { removeFiles(entry) } else { failures[key] = error.localizedDescription }
         }
         active[key] = nil
         tasks[key] = nil
@@ -172,6 +179,8 @@ final class DownloadManager {
         var request = PlexHTTP.request(url, timeout: 120)
         request.allowsCellularAccess = allowsCellular
         // Use a completion-handler task so the temporary file can be moved before it is deleted.
+        var watcher: Task<Void, Never>?
+        defer { watcher?.cancel() }     // a failed download never reports "finished", so stop watching it here
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let download = URLSession.shared.downloadTask(with: request) { temp, response, error in
                 if let error { continuation.resume(throwing: error); return }
@@ -189,8 +198,8 @@ final class DownloadManager {
             }
             tasks[key] = download
             let observedProgress = download.progress
-            Task { @MainActor in
-                while !observedProgress.isFinished && !observedProgress.isCancelled {
+            watcher = Task { @MainActor in
+                while !Task.isCancelled, !observedProgress.isFinished, !observedProgress.isCancelled {
                     progress(observedProgress.fractionCompleted)
                     try? await Task.sleep(for: .milliseconds(400))
                 }

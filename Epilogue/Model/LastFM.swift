@@ -16,11 +16,13 @@ final class LastFMClient {
     enum LastFMError: LocalizedError {
         case missingKeys
         case api(String)
+        /// Last.fm is busy or the sign-in expired: worth trying again later.
+        case temporary(String)
 
         var errorDescription: String? {
             switch self {
             case .missingKeys: return "Enter your Last.fm API key and shared secret first."
-            case .api(let message): return message
+            case .api(let message), .temporary(let message): return message
             }
         }
     }
@@ -30,6 +32,7 @@ final class LastFMClient {
     var isConnected: Bool { sessionKey != nil }
 
     @ObservationIgnored private var sessionKey: String?
+    @ObservationIgnored private var isFlushing = false
     @ObservationIgnored private let endpoint = URL(string: "https://ws.audioscrobbler.com/2.0/")!
 
     init() {
@@ -90,8 +93,11 @@ final class LastFMClient {
 
     /// Sends queued scrobbles; anything that fails (offline) stays queued for next time.
     func flush() async {
-        guard isConnected else { return }
-        while let item = pending.first {
+        // One at a time: two runs together would send the same song twice.
+        guard isConnected, !isFlushing else { return }
+        isFlushing = true
+        defer { isFlushing = false }
+        while isConnected, let item = pending.first {
             do {
                 _ = try await call("track.scrobble", [
                     "artist": item.artist, "track": item.track, "album": item.album,
@@ -102,7 +108,7 @@ final class LastFMClient {
             } catch {
                 return
             }
-            pending.removeFirst()
+            if !pending.isEmpty { pending.removeFirst() }
             AppFiles.save(pending, to: "lastfm-pending.json")
         }
     }
@@ -133,9 +139,13 @@ final class LastFMClient {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(params.map { "\(PlexHTTP.encode($0.key))=\(PlexHTTP.encode($0.value))" }.joined(separator: "&").utf8)
 
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 500 { throw URLError(.badServerResponse) }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        if let message = json["message"] as? String, json["error"] != nil { throw LastFMError.api(message) }
+        if let message = json["message"] as? String, let code = json["error"] as? Int {
+            // 8, 11, 16: temporary trouble; 9: signed out; 29: too many requests.
+            throw [8, 9, 11, 16, 29].contains(code) ? LastFMError.temporary(message) : LastFMError.api(message)
+        }
         return json
     }
 }
