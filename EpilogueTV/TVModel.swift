@@ -20,8 +20,11 @@ final class TVModel {
     private(set) var servers: [PlexResource] = []
     private(set) var sections: [PlexDirectory] = []
     private(set) var server: PlexServer?
-    private(set) var bookSectionID: String?
-    private(set) var musicSectionID: String?
+    /// The chosen libraries; several are combined into one.
+    private(set) var bookSectionIDs: [String] = []
+    private(set) var musicSectionIDs: [String] = []
+    var bookSectionID: String? { bookSectionIDs.first }
+    var musicSectionID: String? { musicSectionIDs.first }
     private(set) var books: [PlexMetadata] = [] {
         didSet { seriesCache = nil; authorsCache = nil }
     }
@@ -53,9 +56,9 @@ final class TVModel {
             return
         }
         server = saved
-        bookSectionID = defaults.string(forKey: "tv.bookSection")
-        musicSectionID = defaults.string(forKey: "tv.musicSection")
-        if bookSectionID == nil && musicSectionID == nil {
+        bookSectionIDs = storedLibraryIDs(defaults, idsKey: "tv.bookSections", legacyKey: "tv.bookSection")
+        musicSectionIDs = storedLibraryIDs(defaults, idsKey: "tv.musicSections", legacyKey: "tv.musicSection")
+        if bookSectionIDs.isEmpty && musicSectionIDs.isEmpty {
             phase = .choosingLibraries
             await loadSections()
         } else {
@@ -161,11 +164,17 @@ final class TVModel {
         Task { await loadSections() }
     }
 
-    func chooseLibraries(books bookID: String?, music musicID: String?) {
-        bookSectionID = bookID
-        musicSectionID = musicID
-        defaults.set(bookID, forKey: "tv.bookSection")
-        defaults.set(musicID, forKey: "tv.musicSection")
+    func chooseLibraries(books bookIDs: [String], music musicIDs: [String]) {
+        bookSectionIDs = bookIDs
+        musicSectionIDs = musicIDs
+        defaults.set(bookIDs, forKey: "tv.bookSections")
+        defaults.set(musicIDs, forKey: "tv.musicSections")
+        defaults.removeObject(forKey: "tv.bookSection")
+        defaults.removeObject(forKey: "tv.musicSection")
+        books = []
+        musicAlbums = []
+        musicArtists = []
+        songs = []
         phase = .ready
         Task { await refresh() }
     }
@@ -199,17 +208,17 @@ final class TVModel {
     private func load() async -> Bool {
         guard let server else { return false }
         var ok = true
-        if let id = bookSectionID {
-            if let items = try? await server.cachedLibraryItems(section: id, type: .album) {
+        if !bookSectionIDs.isEmpty {
+            if let items = try? await server.albums(sections: bookSectionIDs) {
                 books = items.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
             } else { ok = false }
         }
-        if let id = musicSectionID {
-            if let items = try? await server.cachedLibraryItems(section: id, type: .album) {
+        if !musicSectionIDs.isEmpty {
+            if let items = try? await server.albums(sections: musicSectionIDs) {
                 musicAlbums = items.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
             } else { ok = false }
         }
-        if let id = musicSectionID, let artists = try? await server.cachedLibraryItems(section: id, type: .artist) {
+        if !musicSectionIDs.isEmpty, let artists = try? await server.artists(sections: musicSectionIDs) {
             musicArtists = artists.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
         }
         Task { await loadProgress() }
@@ -289,8 +298,8 @@ final class TVModel {
     }
 
     func loadSongs() async {
-        guard songs.isEmpty, let server, let id = musicSectionID else { return }
-        if let all = try? await server.cachedLibraryItems(section: id, type: .track) {
+        guard songs.isEmpty, let server, !musicSectionIDs.isEmpty else { return }
+        if let all = try? await server.tracks(sections: musicSectionIDs) {
             songs = all.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
     }
@@ -363,18 +372,20 @@ final class TVModel {
     func search(_ query: String) async -> SearchResults {
         guard let server, query.trimmingCharacters(in: .whitespaces).count > 1,
               let hubs = try? await server.search(query, section: nil) else { return SearchResults() }
+        let bookSections = Set(bookSectionIDs), musicSections = Set(musicSectionIDs)
+        func inMusic(_ item: PlexMetadata) -> Bool { item.librarySectionID.map(musicSections.contains) ?? true }
         let bookIDs = Set(books.map(\.ratingKey))
         var result = SearchResults()
         for hub in hubs {
             for item in hub.metadata {
                 switch item.type {
                 case "album":
-                    if bookIDs.contains(item.ratingKey) || (item.librarySectionID != nil && item.librarySectionID == bookSectionID) { result.books.append(item) }
-                    else if item.librarySectionID == nil || item.librarySectionID == musicSectionID { result.albums.append(item) }
+                    if bookIDs.contains(item.ratingKey) || (item.librarySectionID.map(bookSections.contains) ?? false) { result.books.append(item) }
+                    else if inMusic(item) { result.albums.append(item) }
                 case "artist":
-                    if item.librarySectionID == musicSectionID { result.artists.append(item) }
+                    if item.librarySectionID.map(musicSections.contains) ?? false { result.artists.append(item) }
                 case "track":
-                    if item.librarySectionID == nil || item.librarySectionID == musicSectionID { result.songs.append(item) }
+                    if inMusic(item) { result.songs.append(item) }
                 default: break
                 }
             }

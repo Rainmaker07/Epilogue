@@ -3,13 +3,6 @@ import Observation
 import WidgetKit
 
 /// Everything Epilogue knows about your account, server and library.
-/// The saved library IDs (newer versions store a list; older ones stored one).
-func storedLibraryIDs(_ defaults: UserDefaults, idsKey: String, legacyKey: String) -> [String] {
-    if let ids = defaults.stringArray(forKey: idsKey), !ids.isEmpty { return ids }
-    if let legacy = defaults.string(forKey: legacyKey) { return [legacy] }
-    return []
-}
-
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable {

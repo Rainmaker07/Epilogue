@@ -89,6 +89,13 @@ extension PlexServer {
     }
 }
 
+/// The saved library IDs (newer versions store a list; older ones stored one).
+func storedLibraryIDs(_ defaults: UserDefaults, idsKey: String, legacyKey: String) -> [String] {
+    if let ids = defaults.stringArray(forKey: idsKey), !ids.isEmpty { return ids }
+    if let legacy = defaults.string(forKey: legacyKey) { return [legacy] }
+    return []
+}
+
 // MARK: - Offline cache
 
 extension PlexServer {
@@ -107,6 +114,18 @@ extension PlexServer {
             parts.sort { $0.0 < $1.0 }
             return (Self.unique(parts.flatMap { $0.1 }), Self.unique(parts.flatMap { $0.2 }))
         }
+    }
+
+    func albums(sections ids: [String]) async throws -> [PlexMetadata] {
+        var all: [PlexMetadata] = []
+        for id in ids { all += try await cachedLibraryItems(section: id, type: .album) }
+        return Self.unique(all)
+    }
+
+    func artists(sections ids: [String]) async throws -> [PlexMetadata] {
+        var all: [PlexMetadata] = []
+        for id in ids { all += try await cachedLibraryItems(section: id, type: .artist) }
+        return Self.unique(all)
     }
 
     /// Every song of several libraries, combined.

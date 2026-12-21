@@ -79,31 +79,46 @@ struct TVServerPicker: View {
 
 struct TVLibraryPicker: View {
     @Environment(TVModel.self) private var model
-    @State private var bookID: String?
-    @State private var musicID: String?
+    @State private var bookIDs: Set<String> = []
+    @State private var musicIDs: Set<String> = []
 
     var body: some View {
         List {
-            Section("Audiobooks library") {
-                Picker("Audiobooks", selection: $bookID) {
-                    Text("None").tag(String?.none)
-                    ForEach(model.sections) { Text($0.title).tag(String?.some($0.key)) }
-                }
+            Section("Audiobook libraries") {
+                ForEach(model.sections) { section in row(section, selection: $bookIDs) }
             }
-            Section("Music library") {
-                Picker("Music", selection: $musicID) {
-                    Text("None").tag(String?.none)
-                    ForEach(model.sections) { Text($0.title).tag(String?.some($0.key)) }
-                }
+            Section("Music libraries") {
+                ForEach(model.sections) { section in row(section, selection: $musicIDs) }
             }
             Section {
-                Button("Continue") { model.chooseLibraries(books: bookID, music: musicID) }
-                    .disabled(bookID == nil && musicID == nil)
+                Button("Continue") {
+                    let order = model.sections.map(\.key)
+                    model.chooseLibraries(
+                        books: order.filter(bookIDs.contains),
+                        music: order.filter(musicIDs.contains)
+                    )
+                }
+                .disabled(bookIDs.isEmpty && musicIDs.isEmpty)
+            } footer: {
+                Text("Choose one or more libraries for each. Several libraries are combined into one.")
             }
         }
         .task {
-            bookID = model.bookSectionID
-            musicID = model.musicSectionID
+            bookIDs = Set(model.bookSectionIDs)
+            musicIDs = Set(model.musicSectionIDs)
+        }
+    }
+
+    private func row(_ section: PlexDirectory, selection: Binding<Set<String>>) -> some View {
+        Button {
+            if selection.wrappedValue.contains(section.key) { selection.wrappedValue.remove(section.key) }
+            else { selection.wrappedValue.insert(section.key) }
+        } label: {
+            HStack {
+                Text(section.title)
+                Spacer()
+                Image(systemName: selection.wrappedValue.contains(section.key) ? "checkmark.circle.fill" : "circle")
+            }
         }
     }
 }
@@ -359,35 +374,82 @@ struct TVAlbumDetail: View {
     @Environment(TVPlayer.self) private var player
     @State private var tracks: [PlexMetadata] = []
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 40) {
-                HStack(alignment: .top, spacing: 60) {
-                    TVCover(url: model.imageURL(album.thumb, size: 1024), title: album.title)
-                        .frame(width: 460, height: 460)
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text(album.title).font(.system(size: 54, weight: .bold, design: .serif))
-                        Text(album.parentTitle ?? "").font(.title2).foregroundStyle(.secondary)
-                        HStack(spacing: 24) {
-                            Button { play(tracks, from: 0) } label: { Label("Play", systemImage: "play.fill") }
-                            Button { play(tracks.shuffled(), from: 0) } label: { Label("Shuffle", systemImage: "shuffle") }
-                        }
-                        .disabled(tracks.isEmpty)
-                    }
-                }
-                ForEach(Array(tracks.enumerated()), id: \.element.ratingKey) { offset, track in
-                    Button { play(tracks, from: offset) } label: {
-                        HStack {
-                            Text("\(track.index ?? offset + 1)").foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
-                            Text(track.title).lineLimit(1)
-                            Spacer()
-                            Text(TimeFormat.clock(track.seconds)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            .padding(60)
+    private var summary: String {
+        var parts: [String] = []
+        if let genre = album.genres.first?.tag { parts.append(genre) }
+        if let year = album.year { parts.append(String(year)) }
+        if !tracks.isEmpty {
+            parts.append("\(tracks.count) song\(tracks.count == 1 ? "" : "s")")
+            let total = tracks.reduce(0) { $0 + $1.seconds }
+            parts.append("\(Int((total / 60).rounded())) min")
         }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 80) {
+            // Left: cover and actions stay in place while the songs scroll.
+            VStack(alignment: .leading, spacing: 14) {
+                TVCover(url: model.imageURL(album.thumb, size: 1024), title: album.title)
+                    .frame(width: 560, height: 560)
+                    .shadow(color: .black.opacity(0.5), radius: 40, y: 24)
+                    .padding(.bottom, 26)
+                Text(album.title)
+                    .font(.system(size: 50, weight: .bold, design: .serif))
+                    .lineLimit(2)
+                Text(album.parentTitle ?? "")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(TVTheme.cream.opacity(0.85))
+                if !summary.isEmpty {
+                    Text(summary).font(.callout).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 20) {
+                    Button { play(tracks, from: 0) } label: {
+                        Label("Play", systemImage: "play.fill").font(.title3.weight(.semibold))
+                    }
+                    Button { play(tracks.shuffled(), from: 0) } label: {
+                        Label("Shuffle", systemImage: "shuffle").font(.title3.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(TVTheme.cream)
+                .foregroundStyle(TVTheme.ink)
+                .padding(.top, 22)
+                .disabled(tracks.isEmpty)
+            }
+            .frame(width: 560, alignment: .leading)
+
+            // Right: the songs.
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.ratingKey) { offset, track in
+                        Button { play(tracks, from: offset) } label: {
+                            HStack(spacing: 24) {
+                                Group {
+                                    if player.current?.id == track.ratingKey {
+                                        Image(systemName: "waveform").symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                                            .foregroundStyle(TVTheme.defaultTint)
+                                    } else {
+                                        Text("\(track.index ?? offset + 1)").foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(width: 56, alignment: .trailing)
+                                Text(track.title).lineLimit(1)
+                                Spacer()
+                                Text(TimeFormat.clock(track.seconds)).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            .font(.title3)
+                            .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.vertical, 30)
+                .padding(.horizontal, 10)
+            }
+        }
+        .padding(.horizontal, 90)
+        .padding(.top, 60)
         .background { TVTitleBackdrop(url: model.imageURL(album.thumb, size: 256)) }
         .task {
             guard let server = model.server else { return }
