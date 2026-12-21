@@ -16,7 +16,7 @@ struct PlayerChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .tabBarMinimizeBehavior(.onScrollDown)
-            .modifier(MiniPlayerAccessory(enabled: music.current != nil || player.book != nil) {
+            .modifier(MiniPlayerAccessory(enabled: music.current != nil || player.book != nil || model.continueListening.first != nil) {
                 if music.current != nil, music.isActive || (model.mode == .music && !player.isActive) {
                     MusicMiniPlayer { presented = .music }
                         .matchedTransitionSource(id: "player", in: transition)

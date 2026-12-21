@@ -7,34 +7,14 @@ struct MiniPlayerView: View {
 
     var body: some View {
         if let book = player.book {
-            HStack(spacing: 12) {
-                CoverView(url: model.imageURL(book.thumb, size: 120), title: book.title, cornerRadius: 6)
-                    .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(book.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text(player.currentChapter?.title ?? book.author)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Button { player.skipBackward() } label: {
-                    Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))")
-                }
-                .buttonStyle(.plain)
-                Button { player.togglePlayPause() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 28)
-                }
-                .buttonStyle(.plain)
+            pill(book, playing: player.isPlaying, chapter: player.currentChapter?.title) {
+                player.togglePlayPause()
             }
-            .font(.title3)
-            .padding(.horizontal, 14)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
+        } else if let last = model.continueListening.first {
+            // Nothing is loaded yet: offer the audiobook you listened to last.
+            pill(last, playing: false, chapter: nil) {
+                Task { await player.start(last, model: model) }
+            }
         } else {
             HStack(spacing: 8) {
                 Image(systemName: "headphones")
@@ -43,6 +23,44 @@ struct MiniPlayerView: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func pill(_ book: Book, playing: Bool, chapter: String?, toggle: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            CoverView(url: model.imageURL(book.thumb, size: 120), title: book.title, cornerRadius: 6)
+                .frame(width: 34, height: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(book.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(chapter ?? book.author)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button { player.skipBackward() } label: {
+                Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))")
+            }
+            .buttonStyle(.plain)
+            Button(action: toggle) {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 28)
+            }
+            .buttonStyle(.plain)
+            Button { player.skipForward() } label: {
+                Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))")
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.title3)
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if player.book == nil { Task { await player.start(book, model: model) } }
+            onOpen()
         }
     }
 }
