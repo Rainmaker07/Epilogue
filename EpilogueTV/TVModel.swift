@@ -26,8 +26,15 @@ final class TVModel {
     var bookSectionID: String? { bookSectionIDs.first }
     var musicSectionID: String? { musicSectionIDs.first }
     private(set) var books: [PlexMetadata] = [] {
-        didSet { seriesCache = nil; authorsCache = nil }
+        didSet { seriesCache = nil; authorsCache = nil; rebuildContinueListening() }
     }
+    /// Audiobooks that have been started but not finished, most recent first.
+    private(set) var continueListening: [PlexMetadata] = []
+    /// Books played on this Apple TV since the library was loaded.
+    private var playedAt: [String: Int] = [:]
+    /// Bumped whenever the server or libraries change, so late answers from the old ones are ignored.
+    @ObservationIgnored private var libraryGeneration = 0
+    @ObservationIgnored var onLeaveServer: (() -> Void)?
     @ObservationIgnored private var seriesCache: [TVGroup]?
     @ObservationIgnored private var authorsCache: [TVGroup]?
     private(set) var musicAlbums: [PlexMetadata] = []
@@ -103,15 +110,43 @@ final class TVModel {
 
     func signOut() {
         pollTask?.cancel()
+        leaveServer()
         Keychain.set(nil, for: "tv.accountToken")
         Keychain.set(nil, for: "tv.serverToken")
-        for key in ["tv.server", "tv.bookSection", "tv.musicSection"] { defaults.removeObject(forKey: key) }
+        for key in ["tv.server", "tv.bookSection", "tv.musicSection", "tv.bookSections", "tv.musicSections"] {
+            defaults.removeObject(forKey: key)
+        }
         LibraryDiskCache.clear()
         accountToken = nil
         server = nil
+        servers = []
+        sections = []
+        bookSectionIDs = []
+        musicSectionIDs = []
+        Task { await beginSignIn() }
+    }
+
+    /// Everything that belongs to the current server.
+    private func leaveServer() {
+        onLeaveServer?()
+        clearLibrary()
+        readingList = []
+        defaults.removeObject(forKey: "tv.readingList")
+        TVStats.shared.clearHistory()
+        TVBookmarks.shared.clear()
+    }
+
+    private func clearLibrary() {
+        libraryGeneration += 1
         books = []
         musicAlbums = []
-        Task { await beginSignIn() }
+        musicArtists = []
+        songs = []
+        bookPlaylists = []
+        musicPlaylists = []
+        fractions = [:]
+        finishedOverrides = [:]
+        playedAt = [:]
     }
 
     // MARK: Server and libraries
@@ -143,6 +178,11 @@ final class TVModel {
         }
         let token = resource.accessToken ?? accountToken
         let chosen = PlexServer(name: resource.name, machineIdentifier: resource.clientIdentifier, baseURL: url, token: token)
+        if let server, server.machineIdentifier != chosen.machineIdentifier {
+            leaveServer()
+            bookSectionIDs = []
+            musicSectionIDs = []
+        }
         save(chosen)
         server = chosen
         errorMessage = nil
@@ -171,10 +211,7 @@ final class TVModel {
         defaults.set(musicIDs, forKey: "tv.musicSections")
         defaults.removeObject(forKey: "tv.bookSection")
         defaults.removeObject(forKey: "tv.musicSection")
-        books = []
-        musicAlbums = []
-        musicArtists = []
-        songs = []
+        clearLibrary()
         phase = .ready
         Task { await refresh() }
     }
@@ -207,19 +244,27 @@ final class TVModel {
 
     private func load() async -> Bool {
         guard let server else { return false }
+        let generation = libraryGeneration
         var ok = true
+        func byTitle(_ list: [PlexMetadata]) -> [PlexMetadata] {
+            list.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
+        }
         if !bookSectionIDs.isEmpty {
-            if let items = try? await server.albums(sections: bookSectionIDs) {
-                books = items.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
+            let items = try? await server.albums(sections: bookSectionIDs)
+            guard generation == libraryGeneration else { return true }
+            if let items {
+                // The server's answer now includes anything marked here.
+                finishedOverrides = [:]
+                books = byTitle(items)
             } else { ok = false }
         }
         if !musicSectionIDs.isEmpty {
-            if let items = try? await server.albums(sections: musicSectionIDs) {
-                musicAlbums = items.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
-            } else { ok = false }
-        }
-        if !musicSectionIDs.isEmpty, let artists = try? await server.artists(sections: musicSectionIDs) {
-            musicArtists = artists.sorted { ($0.titleSort ?? $0.title).localizedStandardCompare($1.titleSort ?? $1.title) == .orderedAscending }
+            let items = try? await server.albums(sections: musicSectionIDs)
+            guard generation == libraryGeneration else { return true }
+            if let items { musicAlbums = byTitle(items) } else { ok = false }
+            let artists = try? await server.artists(sections: musicSectionIDs)
+            guard generation == libraryGeneration else { return true }
+            if let artists { musicArtists = byTitle(artists) }
         }
         Task { await loadProgress() }
         if !ok && books.isEmpty && musicAlbums.isEmpty { errorMessage = PlexError.noReachableConnection.localizedDescription }
@@ -238,10 +283,23 @@ final class TVModel {
         return true
     }
 
-    /// Audiobooks that have been started but not finished, most recent first.
-    var continueListening: [PlexMetadata] {
-        books.filter { ($0.lastViewedAt ?? 0) > 0 && ($0.viewedLeafCount ?? 0) < ($0.leafCount ?? 1) }
-            .sorted { ($0.lastViewedAt ?? 0) > ($1.lastViewedAt ?? 0) }
+    private func rebuildContinueListening() {
+        func seen(_ book: PlexMetadata) -> Int { playedAt[book.ratingKey] ?? book.lastViewedAt ?? 0 }
+        continueListening = books.filter { seen($0) > 0 && !isFinished($0) }.sorted { seen($0) > seen($1) }
+    }
+
+    /// Called while a book plays here, so its ring and place on Home are current.
+    func notePlayback(bookID: String, fraction: Double) {
+        fractions[bookID] = min(1, fraction)
+        if fraction >= 0.995 {
+            finishedOverrides[bookID] = true
+            rebuildContinueListening()
+        } else {
+            finishedOverrides[bookID] = fraction > 0.005 ? false : nil
+            let first = continueListening.first?.ratingKey != bookID
+            playedAt[bookID] = Int(Date().timeIntervalSince1970)
+            if first { rebuildContinueListening() }
+        }
     }
 
     func imageURL(_ path: String?, size: Int = 400) -> URL? { server?.imageURL(path, size: size) }
@@ -270,36 +328,46 @@ final class TVModel {
         return built
     }
 
-    /// Audio playlists: those made of audiobooks become book playlists, the rest are music playlists.
+    /// Audio playlists: those made of audiobooks become book playlists. Anything with an audiobook in it stays out of Music.
     func loadPlaylists() async {
         guard let server else { return }
+        let generation = libraryGeneration
         let lists = (try? await server.cachedPlaylists()) ?? []
-        let ids = Set(books.map(\.ratingKey))
+        let byID = Dictionary(books.map { ($0.ratingKey, $0) }, uniquingKeysWith: { first, _ in first })
+        let bookSections = Set(bookSectionIDs), musicSections = Set(musicSectionIDs)
+        let albumIDs = Set(musicAlbums.map(\.ratingKey))
         var groups: [TVGroup] = []
         var music: [PlexMetadata] = []
         for list in lists {
-            let items = (try? await server.cachedPlaylistItems(list.ratingKey)) ?? []
+            guard let items = try? await server.cachedPlaylistItems(list.ratingKey) else { continue }
             var seen = Set<String>()
             var ordered: [PlexMetadata] = []
             var matched = 0
             for item in items {
-                guard let id = item.parentRatingKey, ids.contains(id), let book = books.first(where: { $0.ratingKey == id }) else { continue }
+                guard let id = item.parentRatingKey, let book = byID[id] else { continue }
                 matched += 1
                 if seen.insert(id).inserted { ordered.append(book) }
             }
             if !ordered.isEmpty, matched * 2 >= items.count {
                 groups.append(TVGroup(name: list.title, books: ordered, isPlaylist: true))
-            } else {
-                music.append(list)
+                continue
             }
+            let hasBooks = matched > 0 || items.contains { $0.librarySectionID.map(bookSections.contains) ?? false }
+            let hasMusic = items.isEmpty || items.contains { item in
+                if let section = item.librarySectionID { return musicSections.contains(section) }
+                return item.parentRatingKey.map(albumIDs.contains) ?? false
+            }
+            if !hasBooks && hasMusic { music.append(list) }
         }
+        guard generation == libraryGeneration else { return }
         bookPlaylists = groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         musicPlaylists = music.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
     func loadSongs() async {
         guard songs.isEmpty, let server, !musicSectionIDs.isEmpty else { return }
-        if let all = try? await server.tracks(sections: musicSectionIDs) {
+        let generation = libraryGeneration
+        if let all = try? await server.tracks(sections: musicSectionIDs), generation == libraryGeneration {
             songs = all.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
     }
@@ -324,6 +392,7 @@ final class TVModel {
     /// Plex's listening position for started single-file books (Plex only reports it on the file).
     func loadProgress() async {
         guard let server else { return }
+        let generation = libraryGeneration
         let started = continueListening.prefix(24).filter { ($0.leafCount ?? 1) <= 1 }
         await withTaskGroup(of: (String, Double)?.self) { group in
             for book in started {
@@ -333,18 +402,22 @@ final class TVModel {
                     return (book.ratingKey, min(1, Double(offset) / 1000 / track.seconds))
                 }
             }
-            for await result in group { if let result { fractions[result.0] = result.1 } }
+            for await result in group {
+                if let result, generation == libraryGeneration, playedAt[result.0] == nil { fractions[result.0] = result.1 }
+            }
         }
     }
 
     func setFinished(_ book: PlexMetadata, _ finished: Bool) async {
         guard let server else { return }
         finishedOverrides[book.ratingKey] = finished
+        rebuildContinueListening()
         do {
             if finished { try await server.scrobble(book.ratingKey) } else { try await server.unscrobble(book.ratingKey) }
             if !finished { fractions[book.ratingKey] = nil }
         } catch {
             finishedOverrides[book.ratingKey] = nil
+            rebuildContinueListening()
             errorMessage = error.localizedDescription
         }
     }

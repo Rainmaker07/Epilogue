@@ -2,18 +2,23 @@ import SwiftUI
 
 // MARK: - Small pieces
 
-/// Progress ring shown in the corner of a cover.
+/// Progress bead in the corner of a cover: tan glass with a bright rim.
 struct TVRing: View {
     let progress: Double
+    private let tan = Color(red: 0.76, green: 0.58, blue: 0.43)
+
     var body: some View {
         ZStack {
-            Circle().fill(.black.opacity(0.45))
-            Circle().stroke(.white.opacity(0.25), lineWidth: 5).padding(8)
-            Circle().trim(from: 0, to: progress)
-                .stroke(TVTheme.cream, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                .rotationEffect(.degrees(-90)).padding(8)
+            Circle().fill(tan.opacity(0.55))
+            Circle().stroke(.white.opacity(0.12), lineWidth: 5).padding(7)
+            Circle().trim(from: 0, to: max(0.05, min(progress, 1)))
+                .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(7)
+                .shadow(color: .white.opacity(0.5), radius: 3)
         }
         .frame(width: 52, height: 52)
+        .glassEffect(.regular.tint(tan.opacity(0.7)), in: Circle())
         .padding(12)
     }
 }
@@ -259,7 +264,8 @@ struct TVBooksTab: View {
                     }
                 }
             }
-            .task { await model.loadPlaylists() }
+            // Again once the books arrive: playlists are sorted against them.
+            .task(id: model.books.count) { await model.loadPlaylists() }
         }
     }
 
@@ -371,7 +377,7 @@ struct TVMusicTab: View {
                             }
                         }
                         .padding(.horizontal, 60)
-                        .task { await model.loadPlaylists() }
+                        .task(id: model.musicAlbums.count) { await model.loadPlaylists() }
                     }
                 }
                 .padding(.vertical, 40)

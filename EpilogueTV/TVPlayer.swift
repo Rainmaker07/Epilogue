@@ -17,6 +17,9 @@ struct TVPlayItem: Identifiable, Hashable {
     var rating: Double? = nil
     var gain: Double? = nil
     var isBook = false
+    /// For audiobooks: the book this file belongs to, and where the file starts on the book's timeline.
+    var bookID: String? = nil
+    var bookStart: TimeInterval = 0
 }
 
 enum TVSleepOption: Hashable {
@@ -34,11 +37,21 @@ enum TVSleepOption: Hashable {
 final class TVPlayer {
     private(set) var items: [TVPlayItem] = []
     private(set) var index = 0
-    private(set) var position: TimeInterval = 0
+    private(set) var position: TimeInterval = 0 {
+        didSet { refreshChapterIndex() }
+    }
     private(set) var isPlaying = false
     private(set) var artwork: UIImage?
     private(set) var tint: Color = TVTheme.defaultTint
-    private(set) var chapters: [Chapter] = []
+    private(set) var chapters: [Chapter] = [] {
+        didSet { refreshChapterIndex() }
+    }
+    /// Stored, so views only redraw when the chapter changes rather than twice a second.
+    private(set) var currentChapterIndex: Int?
+    /// A playback problem to show on screen.
+    var errorMessage: String?
+    /// Lets the library update its progress ring while a book plays.
+    @ObservationIgnored var onBookProgress: ((String, Double) -> Void)?
     var showsNowPlaying = false
     private(set) var shuffle = false
     private(set) var repeatMode: RepeatMode = .off
@@ -47,6 +60,28 @@ final class TVPlayer {
     private(set) var ratings: [String: Double] = [:]
     private(set) var sleepDeadline: Date?
     private(set) var sleepAtEnd = false
+    @ObservationIgnored private var sleepStop: TimeInterval?
+    /// The item the player actually has open; progress is only ever reported for this one.
+    @ObservationIgnored private var loadedItem: TVPlayItem?
+    // While a seek is under way the player still reports the old time (or 0), so `position` keeps the target.
+    @ObservationIgnored private var seekToken = 0
+    @ObservationIgnored private var seekPending = false
+    @ObservationIgnored private var seekStarted = Date.distantPast
+    // Recovery after a stream fails.
+    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var failObserver: NSObjectProtocol?
+    @ObservationIgnored private var skipMimeHint = false
+    @ObservationIgnored private var itemStarted = false
+    @ObservationIgnored private var needsReload = false
+    @ObservationIgnored private var failureCount = 0
+    @ObservationIgnored private var lastFailure = Date.distantPast
+    @ObservationIgnored private weak var lastFailedItem: AVPlayerItem?
+    /// The queue played to its very end.
+    @ObservationIgnored private var atEnd = false
+    @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var artworkThumb: String?
+    /// The file the current chapter list was read from.
+    @ObservationIgnored private var chapterItemID: String?
     @ObservationIgnored private var originalItems: [TVPlayItem] = []
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2]
     static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "tv.leveling") as? Bool ?? true }
@@ -70,11 +105,19 @@ final class TVPlayer {
     var current: TVPlayItem? { items.indices.contains(index) ? items[index] : nil }
     var duration: TimeInterval { current?.duration ?? 0 }
 
-    var currentChapterIndex: Int? {
-        guard chapters.count > 1 else { return nil }
-        return chapters.lastIndex { $0.start <= position + 0.25 } ?? 0
+    var currentChapter: Chapter? {
+        guard let index = currentChapterIndex, chapters.indices.contains(index) else { return nil }
+        return chapters[index]
     }
-    var currentChapter: Chapter? { currentChapterIndex.map { chapters[$0] } }
+
+    private func refreshChapterIndex() {
+        let found = chapters.count > 1 ? (chapters.lastIndex { $0.start <= position + 0.25 } ?? 0) : nil
+        if found != currentChapterIndex { currentChapterIndex = found }
+    }
+
+    /// Where the listener is on the whole book's timeline.
+    var bookPosition: TimeInterval { (current?.bookStart ?? 0) + position }
+    var currentBookID: String? { current?.bookID }
 
     /// Chapters of a single-file audiobook: marks inside the file first, then Plex's list.
     static func loadChapters(for item: TVPlayItem, server: PlexServer) async -> [Chapter] {
@@ -89,17 +132,20 @@ final class TVPlayer {
                                      start: TimeInterval(start) / 1000, end: TimeInterval(end) / 1000))
             }
         }
+        found = found.clamped(to: item.duration)
         return found.count > 1 ? found : []
     }
 
     init() {
         configureRemoteCommands()
+        observeAudioSession()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
     }
 
-    static func item(for track: PlexMetadata, server: PlexServer, title: String? = nil, subtitle: String, thumb: String?, isBook: Bool = false) -> TVPlayItem? {
+    static func item(for track: PlexMetadata, server: PlexServer, title: String? = nil, subtitle: String, thumb: String?, isBook: Bool = false,
+                     bookID: String? = nil, bookStart: TimeInterval = 0) -> TVPlayItem? {
         guard let part = track.part else { return nil }
         let audio = part.streams.first { $0.streamType == 2 }
         var item = TVPlayItem(
@@ -111,6 +157,8 @@ final class TVPlayer {
         item.rating = track.userRating
         item.gain = audio?.gain ?? audio?.albumGain
         item.isBook = isBook
+        item.bookID = bookID
+        item.bookStart = bookStart
         return item
     }
 
@@ -135,113 +183,217 @@ final class TVPlayer {
 
     func start(_ items: [TVPlayItem], at index: Int, offset: TimeInterval = 0, server: PlexServer) {
         guard items.indices.contains(index) else { return }
+        report("stopped")           // the old item, before it is replaced
+        loadedItem = nil
+        TVStats.shared.flush()
         self.server = server
         self.items = items
         originalItems = items
         shuffle = false
+        failureCount = 0
+        skipMimeHint = false
+        errorMessage = nil
+        clearSleep()
         load(index, offset: offset)
         showsNowPlaying = true
     }
 
     func stop() {
         report("stopped")
+        loadedItem = nil
+        TVStats.shared.flush()
         finishFade()
+        removeObservers()
         idle.pause()
         player.pause()
         player.replaceCurrentItem(with: nil)
         items = []
+        originalItems = []
+        chapters = []
+        position = 0
         isPlaying = false
+        showsNowPlaying = false
+        artwork = nil
+        artworkThumb = nil
+        clearSleep()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     private func prepareSession() {
-        guard !sessionReady else { return }
-        sessionReady = true
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        if !sessionReady {
+            sessionReady = true
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        }
         try? AVAudioSession.sharedInstance().setActive(true)
     }
 
-    private func load(_ newIndex: Int, offset: TimeInterval, fade: Double = 0) {
-        if current != nil { report("stopped") }
-        prepareSession()
+    private func removeObservers() {
+        statusObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        index = newIndex
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        endObserver = nil
+        failObserver = nil
+    }
+
+    /// Makes `newIndex` the current item. `autoplay` is false when a failed stream is reopened while paused.
+    private func load(_ newIndex: Int, offset: TimeInterval, fade: Double = 0, autoplay: Bool = true) {
+        guard items.indices.contains(newIndex) else { return }
+        report("stopped")
+        prepareSession()
+        removeObservers()
         let item = items[newIndex]
-        let playerItem = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: item.url, mime: item.mimeType))
+        let playerItem = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: item.url, mime: skipMimeHint ? nil : item.mimeType))
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.itemEnded() }
         }
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: playerItem, queue: .main
+        ) { [weak self] note in
+            guard let failed = note.object as? AVPlayerItem else { return }
+            MainActor.assumeIsolated { self?.itemFailed(failed) }
+        }
+        statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            Task { @MainActor in self?.itemFailed(observed) }
+        }
+        finishFade()
         var outgoing: AVPlayer?
         if fade > 0, player.currentItem != nil {
-            finishFade()
             outgoing = player
             swap(&player, &idle)        // the other player becomes the active one
-        } else {
-            finishFade()
         }
+        let sameItem = chapterItemID == item.id && chapters.count > 1
+        index = newIndex
+        loadedItem = item
+        itemStarted = false
+        needsReload = false
+        atEnd = false
         player.replaceCurrentItem(with: playerItem)
         if !item.isBook, EQSettings.shared.enabled { Task { await EQTap.attach(to: playerItem) } }
+        if !sameItem { chapters = []; chapterItemID = item.id }
         position = offset
+        let token = beginSeek()
         if offset > 1 {
-            player.seek(to: CMTime(seconds: offset, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+            player.seek(to: CMTime(seconds: offset, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+                guard finished else { return }
+                Task { @MainActor in self?.endSeek(token) }
+            }
+        } else {
+            endSeek(token)
         }
         let targetVolume: Float = item.isBook || !Self.levelingEnabled ? 1 : Float(min(1, pow(10, (item.gain ?? 0) / 20)))
+        fadeTarget = targetVolume
         player.volume = outgoing == nil ? targetVolume : 0
         player.defaultRate = rate
-        player.play()
-        player.rate = rate
+        if autoplay {
+            player.playImmediately(atRate: rate)
+            isPlaying = true
+        } else {
+            player.pause()
+            isPlaying = false
+        }
         if let outgoing { startFade(outgoing: outgoing, target: targetVolume, length: fade) }
-        isPlaying = true
         loadArtwork(item)
         loadLyrics(item)
-        chapters = []
-        if items.count == 1, item.mimeType == "audio/mp4", let server {
+        if !sameItem, items.count == 1, item.mimeType == "audio/mp4", let server {
             Task { [weak self] in
                 let found = await Self.loadChapters(for: item, server: server)
                 guard let self, self.current?.id == item.id else { return }
                 self.chapters = found
+                if self.sleepAtEnd { self.sleepStop = self.currentChapter?.end }
                 self.updateNowPlaying()
             }
         }
         updateNowPlaying()
-        report("playing")
+        if autoplay { report("playing") }
+    }
+
+    private func itemFailed(_ item: AVPlayerItem) {
+        guard player.currentItem === item, lastFailedItem !== item, current != nil else { return }
+        lastFailedItem = item
+        if Date().timeIntervalSince(lastFailure) > 60 { failureCount = 0 }
+        lastFailure = Date()
+        failureCount += 1
+        // A wrong file-type hint can fail a good file right away; a dropped connection just needs reopening.
+        if failureCount <= 2 {
+            if !itemStarted { skipMimeHint.toggle() }
+            load(index, offset: position, autoplay: isPlaying)
+            return
+        }
+        needsReload = true
+        isPlaying = false
+        updateNowPlaying()
+        report("paused")
+        let reason = item.error?.localizedDescription ?? "The stream stopped."
+        errorMessage = "Couldn't play \"\(current?.title ?? "this file")\". \(reason)"
     }
 
     private func itemEnded() {
-        if let server, let finished = current {
+        if let server, let finished = loadedItem {
             Task { try? await server.scrobble(finished.id) }
+            if let book = finished.bookID, index == items.count - 1 { onBookProgress?(book, 1) }
         }
+        loadedItem = nil            // scrobbled: a late position report would undo it
+        TVStats.shared.flush()
+        let stopHere = sleepAtEnd && chapters.count < 2
+        if stopHere { clearSleep() }
         if repeatMode == .one {
-            load(index, offset: 0)
+            load(index, offset: 0, autoplay: !stopHere)
         } else if index + 1 < items.count {
-            load(index + 1, offset: 0)
+            load(index + 1, offset: 0, autoplay: !stopHere)
         } else if repeatMode == .all, !items.isEmpty {
-            load(0, offset: 0)
+            load(0, offset: 0, autoplay: !stopHere)
         } else {
-            report("stopped")
+            atEnd = true
             isPlaying = false
+            clearSleep()
             updateNowPlaying()
         }
+    }
+
+    private func beginSeek() -> Int {
+        seekToken += 1
+        seekPending = true
+        seekStarted = Date()
+        return seekToken
+    }
+
+    private func endSeek(_ token: Int) {
+        if token == seekToken { seekPending = false }
     }
 
     // MARK: Transport
 
     func play() {
         guard current != nil else { return }
-        player.play()
-        player.rate = rate
+        prepareSession()
+        resumeAfterInterruption = false
+        // A sleep timer that ran out while paused must not stop playback again straight away.
+        if let sleepDeadline, sleepDeadline <= Date() { clearSleep() }
+        if atEnd {
+            load(0, offset: 0)
+            return
+        }
+        if needsReload || player.currentItem == nil || player.currentItem?.status == .failed {
+            failureCount = 0
+            load(index, offset: position)
+            return
+        }
+        player.playImmediately(atRate: rate)
         isPlaying = true
         updateNowPlaying()
         report("playing")
     }
 
     func pause() {
+        resumeAfterInterruption = false
         finishFade()
         idle.pause()
         player.pause()
         isPlaying = false
+        TVStats.shared.flush()
         updateNowPlaying()
         report("paused")
     }
@@ -251,10 +403,22 @@ final class TVPlayer {
     func skip(by seconds: TimeInterval) { seek(to: position + seconds) }
 
     func seek(to time: TimeInterval) {
+        guard current != nil else { return }
         finishFade()
         let target = min(max(0, time), max(0, duration - 0.5))
         position = target
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        atEnd = false
+        if needsReload || player.currentItem == nil || player.currentItem?.status == .failed {
+            failureCount = 0
+            load(index, offset: target, autoplay: isPlaying)
+        } else {
+            let token = beginSeek()
+            player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+                guard finished else { return }
+                Task { @MainActor in self?.endSeek(token) }
+            }
+        }
+        if sleepAtEnd { sleepStop = currentChapter?.end ?? duration }
         updateNowPlaying()
         report(isPlaying ? "playing" : "paused")
     }
@@ -277,21 +441,39 @@ final class TVPlayer {
     // MARK: Progress
 
     private func tick() {
-        guard current != nil else { return }
+        guard let item = current else { return }
+        if let deadline = sleepDeadline, Date() >= deadline {
+            if isPlaying { pause() }
+            clearSleep()
+        }
+        guard player.currentItem != nil, !atEnd, !needsReload else { return }
         let time = player.currentTime().seconds
-        if time.isFinite { position = time }
-        if isPlaying, Date().timeIntervalSince(lastReport) > 10 { report("playing") }
-        if isPlaying { TVStats.shared.add(0.5 * Double(rate)) }
+        if seekPending {
+            // Arrived (or, as a safety net, the seek never reported back): trust the player's time again.
+            let audible = player.timeControlStatus == .playing
+            if time.isFinite, abs(time - position) < 3 || (audible && Date().timeIntervalSince(seekStarted) > 5) { seekPending = false }
+        }
+        let chapterBefore = currentChapterIndex
+        if !seekPending, time.isFinite { position = time }
+        if chapterBefore != currentChapterIndex { updateNowPlaying() }
+        guard isPlaying, player.timeControlStatus == .playing else { return }
+        itemStarted = true
+        TVStats.shared.add(0.5 * Double(rate), bookID: item.bookID, position: bookPosition)
+        if Date().timeIntervalSince(lastReport) > 10 { report("playing") }
+        if sleepAtEnd, let stop = sleepStop, position >= min(stop, duration) - 0.6 * Double(rate) {
+            pause()
+            clearSleep()
+            return
+        }
         let fadeSeconds = Self.crossfadeSeconds
-        if fadeSeconds > 0, isPlaying, fadeOutgoing == nil, let item = current, !item.isBook, repeatMode != .one, duration > 0 {
+        if fadeSeconds > 0, !sleepAtEnd, fadeOutgoing == nil, !item.isBook, repeatMode != .one, duration > 0 {
             let following = index + 1 < items.count ? index + 1 : (repeatMode == .all ? 0 : nil)
             let length = min(fadeSeconds, duration / 3)
-            if let following, position > 1, duration - position <= length { load(following, offset: 0, fade: length) }
-        }
-        if let deadline = sleepDeadline, Date() >= deadline { pause(); clearSleep() }
-        if sleepAtEnd, isPlaying {
-            let end = min(currentChapter?.end ?? duration, duration)
-            if position >= end - 0.6 { pause(); clearSleep() }
+            if let following, position > 1, duration - position <= length {
+                if let server { Task { try? await server.scrobble(item.id) } }
+                loadedItem = nil
+                load(following, offset: 0, fade: length)
+            }
         }
     }
 
@@ -387,12 +569,14 @@ final class TVPlayer {
         clearSleep()
         switch option {
         case .minutes(let m): sleepDeadline = Date().addingTimeInterval(TimeInterval(m * 60))
-        case .endOfChapter: sleepAtEnd = true
+        case .endOfChapter:
+            sleepAtEnd = true
+            sleepStop = currentChapter?.end ?? duration
         case nil: break
         }
     }
 
-    private func clearSleep() { sleepDeadline = nil; sleepAtEnd = false }
+    private func clearSleep() { sleepDeadline = nil; sleepAtEnd = false; sleepStop = nil }
 
     var sleepActive: Bool { sleepDeadline != nil || sleepAtEnd }
 
@@ -420,15 +604,22 @@ final class TVPlayer {
     }
 
     private func report(_ state: String) {
-        guard let server, let item = current else { return }
+        guard let server, let item = loadedItem, !atEnd else { return }
         lastReport = Date()
         let time = position
+        if let book = item.bookID {
+            let total = items.reduce(0) { $0 + $1.duration }
+            if total > 0, item.bookStart + time > 1 { onBookProgress?(book, (item.bookStart + time) / total) }
+        }
         Task { try? await server.timeline(ratingKey: item.id, state: state, time: time, duration: item.duration) }
     }
 
     // MARK: System integration
 
     private func loadArtwork(_ item: TVPlayItem) {
+        // Songs from the same album share a cover: keep it instead of blinking.
+        if item.thumb == artworkThumb, artwork != nil { return }
+        artworkThumb = item.thumb
         artwork = nil
         artworkTask?.cancel()
         guard let server, let url = server.imageURL(item.thumb, size: 1024) else { return }
@@ -454,6 +645,37 @@ final class TVPlayer {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// Pauses for calls, Siri or unplugged headphones, and only resumes if it was playing before.
+    private func observeAudioSession() {
+        let center = NotificationCenter.default
+        _ = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:))
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch type {
+                case .began?:
+                    if self.isPlaying {
+                        self.pause()
+                        self.resumeAfterInterruption = true
+                    }
+                case .ended?:
+                    if options?.contains(.shouldResume) == true, self.resumeAfterInterruption { self.play() }
+                    self.resumeAfterInterruption = false
+                default:
+                    break
+                }
+            }
+        }
+        _ = center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            guard reason == .oldDeviceUnavailable else { return }
+            MainActor.assumeIsolated {
+                if self?.isPlaying == true { self?.pause() }
+            }
+        }
     }
 
     private func configureRemoteCommands() {

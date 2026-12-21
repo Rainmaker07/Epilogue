@@ -158,6 +158,8 @@ struct TVMainView: View {
             }
         }
         .fullScreenCover(isPresented: $player.showsNowPlaying) { TVNowPlayingView() }
+        .tvAlert($player.errorMessage, when: !player.showsNowPlaying)
+        .tvAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }), when: !player.showsNowPlaying)
     }
 }
 
@@ -266,105 +268,312 @@ struct TVShelfGrid: View {
 
 // MARK: - Details
 
+/// Book page: cover and actions stay on the left, facts, summary and lists scroll on the right.
 struct TVBookDetail: View {
     let book: PlexMetadata
     @Environment(TVModel.self) private var model
     @Environment(TVPlayer.self) private var player
     @State private var tracks: [PlexMetadata] = []
     @State private var fileChapters: [Chapter] = []
+    @State private var tab = Tab.chapters
+    @State private var summaryExpanded = false
+    private let stats = TVStats.shared
+    private let bookmarks = TVBookmarks.shared
+
+    enum Tab: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks", history = "History", details = "Details" }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 40) {
-                HStack(alignment: .top, spacing: 60) {
-                    TVCover(url: model.imageURL(book.thumb, size: 1024), title: book.title)
-                        .frame(width: 520, height: 520)
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text(book.title).font(.system(size: 54, weight: .bold, design: .serif))
-                        Text(book.parentTitle ?? "").font(.title2).foregroundStyle(.secondary)
-                        if let summary = book.summary, !summary.isEmpty {
-                            Text(summary).font(.body).lineLimit(8)
-                        }
-                        Button { playFromResumePoint() } label: {
-                            Label(resumeIndex != nil ? "Resume" : "Play", systemImage: "play.fill")
-                                .font(.title3.weight(.semibold))
-                        }
-                        .disabled(tracks.isEmpty)
-                        HStack(spacing: 24) {
-                            Button { model.toggleReadingList(book) } label: {
-                                Label(model.isInReadingList(book) ? "Remove from Reading List" : "Reading List",
-                                      systemImage: model.isInReadingList(book) ? "bookmark.slash" : "bookmark")
-                            }
-                            Button { Task { await model.setFinished(book, !model.isFinished(book)) } } label: {
-                                Label(model.isFinished(book) ? "Mark as Unplayed" : "Mark as Finished",
-                                      systemImage: model.isFinished(book) ? "arrow.uturn.backward" : "checkmark.circle")
-                            }
+        HStack(alignment: .top, spacing: 70) {
+            sidebar.frame(width: 500, alignment: .leading)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 30) {
+                    statTiles
+                    if let summary = book.summary?.nonEmpty { about(summary) }
+                    Picker("Section", selection: $tab) {
+                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    LazyVStack(spacing: 4) {
+                        switch tab {
+                        case .chapters: chapterRows
+                        case .bookmarks: bookmarkRows
+                        case .history: historyRows
+                        case .details: detailRows
                         }
                     }
                 }
-                if fileChapters.count > 1 {
-                    Text("Chapters").font(.title2.weight(.bold))
-                    ForEach(fileChapters) { chapter in
-                        Button { play(from: 0, offset: chapter.start) } label: {
-                            HStack {
-                                Text("\(chapter.id + 1)").foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
-                                Text(chapter.title).lineLimit(1)
-                                Spacer()
-                                Text(TimeFormat.clock(min(chapter.end, tracks.first?.seconds ?? chapter.end) - chapter.start))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                } else if tracks.count > 1 {
-                    Text("Chapters").font(.title2.weight(.bold))
-                    ForEach(Array(tracks.enumerated()), id: \.element.ratingKey) { offset, track in
-                        Button { play(from: offset, offset: 0) } label: {
-                            HStack {
-                                Text(track.title).lineLimit(1)
-                                Spacer()
-                                Text(TimeFormat.duration(track.seconds)).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
+                .padding(.vertical, 30)
+                .padding(.horizontal, 10)
             }
-            .padding(60)
         }
+        .padding(.horizontal, 90)
+        .padding(.top, 60)
         .background { TVTitleBackdrop(url: model.imageURL(book.thumb, size: 256)) }
-        .task {
-            guard let server = model.server else { return }
-            tracks = ((try? await server.cachedChildren(book.ratingKey)) ?? [])
-                .filter { $0.part != nil }
-                .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
-            if tracks.count == 1, let track = tracks.first,
-               let item = TVPlayer.item(for: track, server: server, subtitle: book.parentTitle ?? "", thumb: book.thumb),
-               item.mimeType == "audio/mp4" {
-                fileChapters = await TVPlayer.loadChapters(for: item, server: server)
-            }
+        // Runs again when the player closes, so Resume never uses an old position.
+        .task(id: player.showsNowPlaying) {
+            if !player.showsNowPlaying { await load() }
         }
     }
 
-    /// The part that was last being listened to, if any.
-    private var resumeIndex: Int? {
-        tracks.firstIndex { ($0.viewOffset ?? 0) > 0 }
-    }
-
-    private func playFromResumePoint() {
-        let index = resumeIndex ?? tracks.firstIndex { ($0.viewCount ?? 0) == 0 } ?? 0
-        play(from: index, offset: TimeInterval(tracks[index].viewOffset ?? 0) / 1000)
-    }
-
-    private func play(from index: Int, offset: TimeInterval) {
+    private func load() async {
         guard let server = model.server else { return }
-        let items = tracks.compactMap {
+        let loaded = ((try? await server.cachedChildren(book.ratingKey)) ?? [])
+            .filter { $0.part != nil }
+            .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
+        if !loaded.isEmpty { tracks = loaded }
+        if fileChapters.isEmpty, tracks.count == 1, let track = tracks.first,
+           let item = TVPlayer.item(for: track, server: server, subtitle: book.authorName, thumb: book.thumb),
+           item.mimeType == "audio/mp4" {
+            fileChapters = await TVPlayer.loadChapters(for: item, server: server)
+        }
+    }
+
+    // MARK: Positions
+
+    private var isCurrent: Bool { player.currentBookID == book.ratingKey }
+    private var total: TimeInterval { tracks.reduce(0) { $0 + $1.seconds } }
+
+    private func start(of index: Int) -> TimeInterval { tracks.prefix(index).reduce(0) { $0 + $1.seconds } }
+
+    /// The part last listened to, if the book was started.
+    private var resumeIndex: Int? {
+        tracks.indices.filter { (tracks[$0].viewOffset ?? 0) > 0 }
+            .max { (tracks[$0].lastViewedAt ?? 0) < (tracks[$1].lastViewedAt ?? 0) }
+    }
+
+    /// Saved position on the whole book's timeline.
+    private var savedPosition: TimeInterval? {
+        if model.isFinished(book) { return nil }
+        if let index = resumeIndex { return start(of: index) + TimeInterval(tracks[index].viewOffset ?? 0) / 1000 }
+        if let index = tracks.firstIndex(where: { ($0.viewCount ?? 0) == 0 }), index > 0 { return start(of: index) }
+        return nil
+    }
+
+    private var currentChapterIndex: Int? {
+        if isCurrent { return player.currentChapterIndex }
+        guard let position = savedPosition else { return nil }
+        return fileChapters.lastIndex { $0.start <= position }
+    }
+
+    // MARK: Playing
+
+    private func play(at position: TimeInterval) {
+        guard let server = model.server, !tracks.isEmpty else { return }
+        var starts: [TimeInterval] = []
+        var offset: TimeInterval = 0
+        for track in tracks {
+            starts.append(offset)
+            offset += track.seconds
+        }
+        let items = tracks.enumerated().compactMap { index, track in
             TVPlayer.item(
-                for: $0, server: server,
-                title: tracks.count > 1 ? $0.title : book.title,
-                subtitle: tracks.count > 1 ? book.title : (book.parentTitle ?? ""),
-                thumb: book.thumb, isBook: true
+                for: track, server: server,
+                title: tracks.count > 1 ? track.title : book.title,
+                subtitle: tracks.count > 1 ? book.title : book.authorName,
+                thumb: book.thumb, isBook: true,
+                bookID: book.ratingKey, bookStart: starts[index]
             )
         }
-        player.start(items, at: index, offset: offset, server: server)
+        let index = starts.lastIndex { $0 <= position } ?? 0
+        player.start(items, at: index, offset: max(0, position - starts[index]), server: server)
+    }
+
+    private func resume() {
+        if isCurrent {
+            if !player.isPlaying { player.play() }
+            player.showsNowPlaying = true
+        } else {
+            play(at: savedPosition ?? 0)
+        }
+    }
+
+    private var playTitle: String {
+        if isCurrent { return player.isPlaying ? "Now Playing" : "Resume" }
+        if model.isFinished(book) { return "Listen Again" }
+        guard let position = savedPosition else { return "Play" }
+        let left = total - position
+        return left > 0 ? "Resume \u{2022} \(TimeFormat.duration(left))" : "Resume"
+    }
+
+    // MARK: Left side
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TVCover(url: model.imageURL(book.thumb, size: 1024), title: book.title)
+                .frame(width: 460, height: 460)
+                .shadow(color: .black.opacity(0.5), radius: 40, y: 24)
+                .padding(.bottom, 16)
+            Text(book.title)
+                .font(.system(size: 44, weight: .bold, design: .serif))
+                .lineLimit(2)
+            Text(book.authorName)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(TVTheme.cream.opacity(0.85))
+            Button { resume() } label: {
+                Label(playTitle, systemImage: "play.fill")
+                    .font(.title3.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(TVTheme.cream)
+            .foregroundStyle(TVTheme.ink)
+            .padding(.top, 16)
+            .disabled(tracks.isEmpty)
+            HStack(spacing: 20) {
+                Button { model.toggleReadingList(book) } label: {
+                    Label("Reading List", systemImage: model.isInReadingList(book) ? "bookmark.fill" : "bookmark")
+                }
+                Button { Task { await setFinished(!model.isFinished(book)) } } label: {
+                    Label(model.isFinished(book) ? "Unplayed" : "Finished",
+                          systemImage: model.isFinished(book) ? "arrow.uturn.backward" : "checkmark.circle")
+                }
+            }
+        }
+    }
+
+    private func setFinished(_ finished: Bool) async {
+        // A player still holding this book would report its old position and undo the change.
+        if isCurrent { player.stop() }
+        await model.setFinished(book, finished)
+        await load()
+    }
+
+    // MARK: Right side
+
+    private var statTiles: some View {
+        HStack(spacing: 20) {
+            if let year = book.year { tile("Published", String(year)) }
+            if total > 0 { tile("Length", TimeFormat.duration(total)) }
+            if let publisher = book.studio?.nonEmpty { tile("Publisher", publisher) }
+            if let added = book.addedAt {
+                tile("Added", Date(timeIntervalSince1970: TimeInterval(added)).formatted(date: .abbreviated, time: .omitted))
+            }
+        }
+        // Focusable so scrolling back up brings the tiles into view.
+        .focusable()
+    }
+
+    private func tile(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 6) {
+            Text(label).font(.callout).foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.title3, design: .serif).weight(.bold))
+                .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity)
+        .frame(height: 140)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func about(_ summary: String) -> some View {
+        Button { summaryExpanded.toggle() } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(summary).font(.callout).lineLimit(summaryExpanded ? nil : 3).multilineTextAlignment(.leading)
+                Text(summaryExpanded ? "less" : "read more").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
+    }
+
+    @ViewBuilder private var chapterRows: some View {
+        if fileChapters.count > 1 {
+            let current = currentChapterIndex
+            ForEach(Array(fileChapters.enumerated()), id: \.element.id) { offset, chapter in
+                row(chapter.title, trailing: TimeFormat.clock(chapter.duration), highlighted: offset == current) {
+                    play(at: chapter.start)
+                }
+            }
+        } else if tracks.count > 1 {
+            let current = isCurrent ? player.index : resumeIndex
+            ForEach(Array(tracks.enumerated()), id: \.element.ratingKey) { offset, track in
+                row(track.title, trailing: TimeFormat.clock(track.seconds), highlighted: offset == current) {
+                    play(at: start(of: offset))
+                }
+            }
+        } else {
+            note("No chapters found in this file.")
+        }
+    }
+
+    @ViewBuilder private var bookmarkRows: some View {
+        let items = bookmarks.list(for: book.ratingKey)
+        if items.isEmpty {
+            note("No bookmarks yet. Use the bookmark button while the book is playing.")
+        } else {
+            ForEach(items) { item in
+                row(item.title, detail: item.date.formatted(date: .abbreviated, time: .shortened),
+                    trailing: TimeFormat.clock(item.position)) {
+                    play(at: item.position)
+                }
+                .contextMenu {
+                    Button("Delete Bookmark", role: .destructive) { bookmarks.remove(item.id, bookID: book.ratingKey) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var historyRows: some View {
+        let items = stats.history(for: book.ratingKey)
+        if items.isEmpty {
+            note("Your listening sessions for this book on this Apple TV will appear here.")
+        } else {
+            ForEach(items) { item in
+                row(item.end.formatted(date: .abbreviated, time: .shortened),
+                    detail: "\(TimeFormat.clock(item.from)) \u{2192} \(TimeFormat.clock(item.to))",
+                    trailing: TimeFormat.duration(item.seconds)) {
+                    play(at: item.from)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var detailRows: some View {
+        let rows: [(String, String)] = [
+            ("Author", book.authorName),
+            ("Length", total > 0 ? TimeFormat.duration(total) : ""),
+            ("Released", book.originallyAvailableAt ?? book.year.map(String.init) ?? ""),
+            ("Publisher", book.studio ?? ""),
+            ("Files", tracks.isEmpty ? "" : String(tracks.count)),
+            ("Genres", book.genres.map(\.tag).joined(separator: ", ")),
+            ("Collections", book.collections.map(\.tag).joined(separator: ", ")),
+        ].filter { !$0.1.isEmpty }
+        ForEach(rows, id: \.0) { label, value in
+            Button {} label: {
+                HStack(alignment: .top) {
+                    Text(label).foregroundStyle(.secondary).frame(width: 220, alignment: .leading)
+                    Text(value).multilineTextAlignment(.leading)
+                    Spacer()
+                }
+                .padding(.vertical, 8).padding(.horizontal, 20)
+            }
+            .buttonStyle(.card)
+        }
+    }
+
+    private func row(_ title: String, detail: String? = nil, trailing: String, highlighted: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 20) {
+                if highlighted { Image(systemName: "waveform").foregroundStyle(TVTheme.defaultTint) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).lineLimit(1)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                Text(trailing).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .font(.title3)
+            .padding(.vertical, 8).padding(.horizontal, 20)
+            .background(highlighted ? TVTheme.defaultTint.opacity(0.3) : .clear)
+        }
+        .buttonStyle(.card)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -475,6 +684,7 @@ struct TVNowPlayingView: View {
     @Environment(TVPlayer.self) private var player
     @State private var showQueue = false
     @State private var showLyrics = false
+    @State private var markedAt: TimeInterval = -1
 
     private var isBook: Bool { player.current?.isBook ?? false }
 
@@ -503,14 +713,7 @@ struct TVNowPlayingView: View {
                          ? [player.current?.title, player.current?.subtitle].compactMap { $0 }.joined(separator: " · ")
                          : (player.current?.subtitle ?? ""))
                         .font(.title2).foregroundStyle(.secondary)
-                    ProgressView(value: min(player.position, max(player.duration, 1)), total: max(player.duration, 1))
-                        .tint(TVTheme.cream)
-                    HStack {
-                        Text(TimeFormat.clock(player.position))
-                        Spacer()
-                        Text("-" + TimeFormat.clock(max(0, player.duration - player.position)))
-                    }
-                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    TVScrubber()
                     HStack(spacing: 30) {
                         Button { player.previous() } label: { Image(systemName: "backward.end.fill") }
                         Button { player.skip(by: -15) } label: { Image(systemName: "gobackward.15") }
@@ -532,6 +735,16 @@ struct TVNowPlayingView: View {
                             Button { player.cycleRepeat() } label: {
                                 Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                                     .foregroundStyle(player.repeatMode == .off ? Color.secondary : TVTheme.cream)
+                            }
+                        }
+                        if isBook, let bookID = player.currentBookID {
+                            let marked = TVBookmarks.shared.list(for: bookID).contains { abs($0.position - markedAt) < 0.5 }
+                            Button {
+                                markedAt = player.bookPosition
+                                TVBookmarks.shared.add(bookID: bookID, position: markedAt,
+                                                       title: player.currentChapter?.title ?? player.current?.title ?? "Bookmark")
+                            } label: {
+                                Image(systemName: marked ? "bookmark.fill" : "bookmark")
                             }
                         }
                         Button { player.cycleSpeed() } label: {
@@ -560,6 +773,39 @@ struct TVNowPlayingView: View {
         .onPlayPauseCommand { player.togglePlayPause() }
         .sheet(isPresented: $showQueue) { TVQueueView() }
         .sheet(isPresented: $showLyrics) { TVLyricsView() }
+        .tvAlert(Binding(get: { player.errorMessage }, set: { player.errorMessage = $0 }), when: true)
+    }
+}
+
+/// Its own view, so only this part redraws while audio plays.
+struct TVScrubber: View {
+    @Environment(TVPlayer.self) private var player
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ProgressView(value: min(player.position, max(player.duration, 1)), total: max(player.duration, 1))
+                .tint(TVTheme.cream)
+            HStack {
+                Text(TimeFormat.clock(player.position))
+                Spacer()
+                Text("-" + TimeFormat.clock(max(0, player.duration - player.position)))
+            }
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+}
+
+extension View {
+    /// Shows a problem in an alert, only on the screen that is in front.
+    func tvAlert(_ message: Binding<String?>, when front: Bool) -> some View {
+        alert("Something went wrong", isPresented: Binding(
+            get: { front && message.wrappedValue != nil },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
     }
 }
 

@@ -10,7 +10,11 @@ struct EpilogueTVApp: App {
             TVRootView()
                 .environment(model)
                 .environment(player)
-                .task { await model.bootstrap() }
+                .task {
+                    model.onLeaveServer = { [player] in player.stop() }
+                    player.onBookProgress = { [model] book, fraction in model.notePlayback(bookID: book, fraction: fraction) }
+                    await model.bootstrap()
+                }
         }
     }
 }

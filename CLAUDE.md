@@ -17,10 +17,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-- Continue Listening progress badge: tan glass bead with a bright rim arc for progress (iOS `ProgressRing` in `HomeView.swift`); update `TVRing` to match.
-- Book page redesign (stat tiles, inline summary, Chapters/Bookmarks/History/Details tabs with per-book listening sessions (`StatsStore.history`), highlighted current chapter, `Resume • time` button) and lighter chapter reading (`MP4Chapters.compactMoov`, shared already). Apply the layout to `TVBookDetail` together with the Option A album look.
-- Music playlists: leave out any playlist containing audiobook-library items, e.g. Plex's automatic "All Music" (iOS `MusicLibrary.isMusic`); tvOS `TVModel.loadPlaylists` only uses a majority rule.
-- Bug fixes made on iOS that `TVPlayer`/`TVModel` still need: position overwritten with 0 while a stream is opening (then reported to Plex, which can lose the listener's place); no retry or message when a stream fails; expired sleep timer pausing the next play; `play()` after the end of a book or queue; last-chapter/seek handling as in `PlayerEngine` (`seekPending`); interruption handling (none at all); artwork cleared between songs of one album; `position`/stats written every 0.5 s (batch as in `StatsStore`, separate progress view as in `PlayerScrubber`); `signOut` leaving `tv.bookSections`/`tv.musicSections`, songs, playlists and progress behind; `refresh` results applied after the libraries changed.
+None.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
