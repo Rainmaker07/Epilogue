@@ -17,7 +17,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-None currently.
+- Continue Listening progress badge: tan glass bead with a bright rim arc for progress (iOS `ProgressRing` in `HomeView.swift`); update `TVRing` to match.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.

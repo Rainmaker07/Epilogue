@@ -206,19 +206,23 @@ struct HomeShelf: View {
     }
 }
 
+/// A tan glass bead; a bright arc along its rim shows how far into the book you are.
 struct ProgressRing: View {
     let fraction: Double
+    private let tan = Color(red: 0.76, green: 0.58, blue: 0.43)
 
     var body: some View {
         ZStack {
-            Circle().fill(.ultraThinMaterial)
-            Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 4).padding(4)
-            Circle().trim(from: 0, to: max(0.03, fraction))
-                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+            Circle().fill(tan.opacity(0.55))
+            Circle().stroke(.white.opacity(0.12), lineWidth: 3).padding(5)
+            Circle().trim(from: 0, to: max(0.05, min(fraction, 1)))
+                .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .padding(4)
+                .padding(5)
+                .shadow(color: .white.opacity(0.5), radius: 2)
         }
-        .frame(width: 34, height: 34)
+        .frame(width: 36, height: 36)
+        .glassEffect(.regular.tint(tan.opacity(0.7)), in: Circle())
     }
 }
 
