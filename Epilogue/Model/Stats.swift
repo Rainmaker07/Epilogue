@@ -16,6 +16,38 @@ final class StatsStore {
         var books: [String: TimeInterval] = [:]
     }
 
+    /// One stretch of listening to one book (stretches less than 10 minutes apart are joined).
+    struct Session: Codable, Identifiable, Hashable {
+        var id = UUID()
+        var start: Date
+        var end: Date
+        var from: TimeInterval
+        var to: TimeInterval
+        var seconds: TimeInterval
+    }
+
+    /// Per-book listening history, kept on this device.
+    private(set) var sessions: [String: [Session]] = AppFiles.load([String: [Session]].self, from: "history.json") ?? [:]
+
+    func history(for bookKey: String) -> [Session] {
+        (sessions[bookKey] ?? []).sorted { $0.end > $1.end }
+    }
+
+    private func record(_ seconds: TimeInterval, bookKey: String, position: TimeInterval) {
+        let now = Date()
+        var list = sessions[bookKey] ?? []
+        if var last = list.last, now.timeIntervalSince(last.end) < 600 {
+            last.end = now
+            last.to = position
+            last.seconds += seconds
+            list[list.count - 1] = last
+        } else {
+            list.append(Session(start: now, end: now, from: max(0, position - seconds), to: position, seconds: seconds))
+        }
+        if list.count > 200 { list.removeFirst(list.count - 200) }
+        sessions[bookKey] = list
+    }
+
     private(set) var data: Snapshot
     private(set) var remote: [String: Snapshot]
     @ObservationIgnored private var unsaved: TimeInterval = 0
@@ -44,7 +76,8 @@ final class StatsStore {
         return formatter.string(from: date)
     }
 
-    func add(_ seconds: TimeInterval, bookKey: String) {
+    func add(_ seconds: TimeInterval, bookKey: String, position: TimeInterval = 0) {
+        record(seconds, bookKey: bookKey, position: position)
         data.days[Self.dayKey(Date()), default: 0] += seconds
         data.books[bookKey, default: 0] += seconds
         unsaved += seconds
@@ -54,6 +87,7 @@ final class StatsStore {
     func flush() {
         guard unsaved > 0 else { return }
         AppFiles.save(data, to: "stats.json")
+        AppFiles.save(sessions, to: "history.json")
         unsaved = 0
         onChange?()
     }

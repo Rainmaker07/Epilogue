@@ -12,7 +12,7 @@ struct BookDetailView: View {
     @State private var chapterTab = ChapterTab.chapters
     @State private var chaptersSearching = false
 
-    enum ChapterTab: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks", details = "Details" }
+    enum ChapterTab: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks", history = "History", details = "Details" }
 
     var body: some View {
         if let book = model.book(bookID) {
@@ -39,6 +39,7 @@ struct BookDetailView: View {
                     if tracks.count == 1, fileChapters.count > 1 { chapterList(book) }
                     else if !tracks.isEmpty { trackList(book) }
                 case .bookmarks: bookmarkList(book)
+                case .history: historyList(book)
                 case .details: details(book)
                 }
                 if let notes = book.overlay.notes?.nonEmpty {
@@ -190,6 +191,44 @@ struct BookDetailView: View {
                         }
                         .buttonStyle(.plain)
                         if item.id != items.last?.id { Divider().padding(.leading, 20) }
+                    }
+                }
+                .background(Color(uiColor: .secondarySystemBackground).opacity(0.75), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func historyList(_ book: Book) -> some View {
+        let items = model.stats.history(for: model.key(book.id))
+        return Group {
+            if items.isEmpty {
+                sectionCard("History") {
+                    Text("Your listening sessions for this book will appear here.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(items.prefix(50)) { item in
+                        Button {
+                            Task { await player.start(book, model: model, from: item.from) }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.end.formatted(date: .abbreviated, time: .shortened))
+                                    Text("\(TimeFormat.clock(item.from)) \u{2192} \(TimeFormat.clock(item.to))")
+                                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(TimeFormat.duration(item.seconds))
+                                    .font(.body).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 20).padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if item.id != items.prefix(50).last?.id { Divider().padding(.leading, 20) }
                     }
                 }
                 .background(Color(uiColor: .secondarySystemBackground).opacity(0.75), in: RoundedRectangle(cornerRadius: 22, style: .continuous))

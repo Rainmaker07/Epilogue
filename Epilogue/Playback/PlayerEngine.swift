@@ -563,7 +563,7 @@ final class PlayerEngine {
         if local.isFinite { position = tracks[currentTrackIndex].start + local }
         isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         let moved = position - previousPosition
-        if isPlaying, !isBuffering, moved > 0, moved < 3 { stats?.add(moved, bookKey: progressKey) }
+        if isPlaying, !isBuffering, moved > 0, moved < 3 { stats?.add(moved, bookKey: progressKey, position: position) }
         checkSleepTimer()
         if isPlaying, Date().timeIntervalSince(lastSync) > 15 { syncProgress(state: "playing") }
         if let index = currentChapterIndex, index != nowPlayingChapter {
