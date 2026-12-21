@@ -518,12 +518,8 @@ struct DownloadButton: View {
                     Image(systemName: "arrow.down")
                 }
             }
-            .font(.title3)
-            .frame(width: 30, height: 30)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
+        // No glass of its own: the navigation bar already draws the pill behind it.
         .accessibilityLabel("Download")
     }
 }
