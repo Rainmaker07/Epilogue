@@ -530,16 +530,27 @@ struct TVBookDetail: View {
         }
     }
 
+    /// Label and value pairs for the Details tab, built one at a time to keep the compiler happy.
+    private var details: [(String, String)] {
+        let length: String = total > 0 ? TimeFormat.duration(total) : ""
+        let released: String = book.originallyAvailableAt ?? book.year.map { String($0) } ?? ""
+        let publisher: String = book.studio ?? ""
+        let files: String = tracks.isEmpty ? "" : String(tracks.count)
+        let genres: String = book.genres.map { $0.tag }.joined(separator: ", ")
+        let collections: String = book.collections.map { $0.tag }.joined(separator: ", ")
+        var rows: [(String, String)] = []
+        rows.append(("Author", book.authorName))
+        rows.append(("Length", length))
+        rows.append(("Released", released))
+        rows.append(("Publisher", publisher))
+        rows.append(("Files", files))
+        rows.append(("Genres", genres))
+        rows.append(("Collections", collections))
+        return rows.filter { !$0.1.isEmpty }
+    }
+
     @ViewBuilder private var detailRows: some View {
-        let rows: [(String, String)] = [
-            ("Author", book.authorName),
-            ("Length", total > 0 ? TimeFormat.duration(total) : ""),
-            ("Released", book.originallyAvailableAt ?? book.year.map(String.init) ?? ""),
-            ("Publisher", book.studio ?? ""),
-            ("Files", tracks.isEmpty ? "" : String(tracks.count)),
-            ("Genres", book.genres.map(\.tag).joined(separator: ", ")),
-            ("Collections", book.collections.map(\.tag).joined(separator: ", ")),
-        ].filter { !$0.1.isEmpty }
+        let rows = details
         ForEach(rows, id: \.0) { label, value in
             Button {} label: {
                 HStack(alignment: .top) {
