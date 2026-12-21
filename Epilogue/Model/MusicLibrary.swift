@@ -97,7 +97,9 @@ final class MusicLibrary {
             tracksLoaded = true
         }
         if let cachedPlaylists = server.cachedItems("playlists") {
-            playlists = cachedPlaylists.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            // Only playlists already known to be music; the rest are sorted out by loadPlaylists().
+            let known = savedPlaylistVerdicts
+            playlists = cachedPlaylists.filter { known[playlistStamp($0, server: server)] == true }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
     }
 
@@ -167,9 +169,57 @@ final class MusicLibrary {
     }
 
     func loadPlaylists() async {
-        guard let server else { return }
-        if let list = try? await server.cachedPlaylists() {
-            playlists = list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        guard let server, let list = try? await server.cachedPlaylists() else { return }
+        let sections = sectionIDs
+        let known = savedPlaylistVerdicts
+        var verdicts: [String: Bool] = [:]
+        var music: [PlexMetadata] = []
+        for playlist in list {
+            let stamp = playlistStamp(playlist, server: server)
+            if let verdict = known[stamp] {
+                verdicts[stamp] = verdict
+                if verdict { music.append(playlist) }
+            } else if let items = try? await server.cachedPlaylistItems(playlist.ratingKey) {
+                let verdict = isMusic(items)
+                if !albums.isEmpty { verdicts[stamp] = verdict }
+                if verdict { music.append(playlist) }
+            }
+        }
+        // The library was changed while this was loading: a newer load takes over.
+        guard sections == sectionIDs else { return }
+        defaults.set(verdicts, forKey: Self.verdictsKey)
+        playlists = music.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    // MARK: Music or audiobook playlist
+
+    // Plex keeps one playlist list for the whole server, so audiobook playlists have to be left out here.
+
+    private static let verdictsKey = "music.playlistVerdicts"
+
+    private var savedPlaylistVerdicts: [String: Bool] {
+        defaults.dictionary(forKey: Self.verdictsKey) as? [String: Bool] ?? [:]
+    }
+
+    private var audiobookSectionIDs: Set<String> {
+        Set(storedLibraryIDs(defaults, idsKey: "plex.libraryIDs", legacyKey: "plex.libraryID")).subtracting(sectionIDs)
+    }
+
+    /// Changes whenever the playlist or the chosen libraries change, so each playlist is only inspected once.
+    private func playlistStamp(_ playlist: PlexMetadata, server: PlexServer) -> String {
+        [server.machineIdentifier, playlist.ratingKey, "\(playlist.updatedAt ?? 0)", "\(playlist.leafCount ?? 0)",
+         sectionIDs.joined(separator: ","), audiobookSectionIDs.sorted().joined(separator: ",")].joined(separator: "|")
+    }
+
+    /// True when the playlist has songs from the chosen music libraries and nothing from the audiobook libraries.
+    private func isMusic(_ items: [PlexMetadata]) -> Bool {
+        if items.isEmpty { return true }
+        let books = audiobookSectionIDs
+        if items.contains(where: { $0.librarySectionID.map(books.contains) ?? false }) { return false }
+        let albumIDs = Set(albums.map(\.ratingKey))
+        return items.contains { item in
+            if let section = item.librarySectionID { return sectionIDs.contains(section) }
+            return item.parentRatingKey.map(albumIDs.contains) ?? false
         }
     }
 

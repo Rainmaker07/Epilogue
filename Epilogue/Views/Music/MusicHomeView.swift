@@ -295,7 +295,8 @@ struct MusicSearchView: View {
     }
 
     private func items(_ type: String) -> [PlexMetadata] {
-        if !model.isOnline || usingLocal { return localItems(type) }
+        // Playlists always come from the filtered list: the server's results include audiobook playlists.
+        if !model.isOnline || usingLocal || type == "playlist" { return localItems(type) }
         return hubs.filter { $0.type == type }.flatMap(\.metadata)
     }
 
