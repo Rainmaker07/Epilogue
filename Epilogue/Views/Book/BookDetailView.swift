@@ -9,6 +9,10 @@ struct BookDetailView: View {
     @State private var showEditor = false
     @State private var summaryExpanded = false
     @State private var showAllTracks = false
+    @State private var chapterTab = ChapterTab.chapters
+    @State private var chaptersSearching = false
+
+    enum ChapterTab: String, CaseIterable { case chapters = "Chapters", bookmarks = "Bookmarks", details = "Details" }
 
     var body: some View {
         if let book = model.book(bookID) {
@@ -23,10 +27,20 @@ struct BookDetailView: View {
             VStack(spacing: 28) {
                 header(book)
                 actions(book)
+                statTiles(book)
                 if let summary = book.summary.nonEmpty { about(summary) }
-                if tracks.count == 1, fileChapters.count > 1 { chapterList(book) }
-                else if !tracks.isEmpty { trackList(book) }
-                details(book)
+                Picker("Section", selection: $chapterTab) {
+                    ForEach(ChapterTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                switch chapterTab {
+                case .chapters:
+                    if tracks.count == 1, fileChapters.count > 1 { chapterList(book) }
+                    else if !tracks.isEmpty { trackList(book) }
+                case .bookmarks: bookmarkList(book)
+                case .details: details(book)
+                }
                 if let notes = book.overlay.notes?.nonEmpty {
                     sectionCard("Notes") { Text(notes).frame(maxWidth: .infinity, alignment: .leading) }
                 }
@@ -44,10 +58,11 @@ struct BookDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Edit") { showEditor = true }
+                DownloadButton(book: book)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button { showEditor = true } label: { Label("Edit Metadata", systemImage: "pencil") }
                     Button {
                         Task { await player.start(book, model: model, from: 0) }
                     } label: { Label("Play from Beginning", systemImage: "backward.end") }
@@ -87,6 +102,8 @@ struct BookDetailView: View {
     private func loadTracks(_ book: Book, preferCache: Bool = false) async {
         if let loaded = try? await model.tracks(for: book, preferCache: preferCache) { tracks = loaded }
         if tracks.count == 1, fileChapters.isEmpty, let track = tracks.first, let part = track.part, let server = model.server {
+            chaptersSearching = true
+            defer { chaptersSearching = false }
             let url = model.downloads.localURL(bookKey: model.key(book.id), trackID: track.ratingKey) ?? server.streamURL(partKey: part.key)
             let mime = PlayerEngine.mimeType(container: part.container ?? track.media.first?.container, file: part.file)
             let found = await PlayerEngine.chapters(trackID: track.ratingKey, server: server, url: url, mime: mime)
@@ -94,40 +111,130 @@ struct BookDetailView: View {
         }
     }
 
+    /// Index of the chapter the listener is in (live while playing, otherwise from the saved position).
+    private func currentChapterIndex(_ book: Book) -> Int? {
+        if player.book?.id == book.id { return player.currentChapterIndex }
+        let fraction = model.progressFraction(book)
+        guard fraction > 0, fraction < 0.995, let total = totalDuration else { return nil }
+        return fileChapters.lastIndex { $0.start <= fraction * total }
+    }
+
     private func chapterList(_ book: Book) -> some View {
-        let shown = showAllTracks ? fileChapters : Array(fileChapters.prefix(8))
-        return sectionCard("Chapters") {
-            VStack(spacing: 0) {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { index, chapter in
-                    Button {
-                        Task { await player.start(book, model: model, from: chapter.start) }
-                    } label: {
-                        HStack {
-                            Text("\(index + 1)")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, alignment: .leading)
-                            Text(chapter.title).lineLimit(1)
-                            Spacer()
-                            Text(TimeFormat.clock(min(chapter.end, tracks.first?.seconds ?? chapter.end) - chapter.start))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
+        let shown = showAllTracks ? fileChapters : Array(fileChapters.prefix(12))
+        let current = currentChapterIndex(book)
+        return VStack(spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, chapter in
+                let length = min(chapter.end, tracks.first?.seconds ?? chapter.end) - chapter.start
+                Button {
+                    Task { await player.start(book, model: model, from: chapter.start) }
+                } label: {
+                    HStack {
+                        Text(chapter.title).lineLimit(1)
+                        Spacer()
+                        Text(index == current && player.book?.id == book.id
+                             ? "-" + TimeFormat.clock(max(0, chapter.end - player.position))
+                             : TimeFormat.clock(length))
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    if index < shown.count - 1 { Divider() }
+                    .font(.title3)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 60)
+                    .background(index == current ? Color.accentColor.opacity(0.28) : .clear)
+                    .contentShape(Rectangle())
                 }
-                if fileChapters.count > 8 {
-                    Button(showAllTracks ? "Show Less" : "Show All \(fileChapters.count)") {
-                        withAnimation(.smooth) { showAllTracks.toggle() }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.top, 10)
+                .buttonStyle(.plain)
+                if index < shown.count - 1 { Divider().padding(.leading, 20) }
+            }
+            if fileChapters.count > 12 {
+                Button(showAllTracks ? "Show Less" : "Show All \(fileChapters.count)") {
+                    withAnimation(.smooth) { showAllTracks.toggle() }
                 }
+                .font(.subheadline.weight(.semibold))
+                .padding(.vertical, 14)
             }
         }
+        .background(Color(uiColor: .secondarySystemBackground).opacity(0.75), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    private func bookmarkList(_ book: Book) -> some View {
+        let items = model.bookmarks.list(for: model.key(book.id))
+        return Group {
+            if items.isEmpty {
+                sectionCard("Bookmarks") {
+                    Text("No bookmarks yet. Tap the bookmark button in the player to add one.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        Button {
+                            Task { await player.start(book, model: model, from: item.position) }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.chapterTitle ?? "Bookmark").lineLimit(1)
+                                    if !item.note.isEmpty {
+                                        Text(item.note).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                Text(TimeFormat.clock(item.position))
+                                    .font(.body.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 20).padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if item.id != items.last?.id { Divider().padding(.leading, 20) }
+                    }
+                }
+                .background(Color(uiColor: .secondarySystemBackground).opacity(0.75), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func statTiles(_ book: Book) -> some View {
+        let total = totalDuration
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                if let year = book.displayYear {
+                    tile("Published", year, book.releaseDate.flatMap(Self.shortDate))
+                }
+                if let total {
+                    let minutes = Int(total / 60)
+                    tile("Length", "\(minutes / 60) hrs", "\(minutes % 60) min")
+                }
+                if let publisher = book.publisher?.nonEmpty { tile("Publisher", publisher, nil, wide: true) }
+                if let language = book.language { tile("Language", language, nil) }
+                if let added = book.addedAt { tile("Added", String(Calendar.current.component(.year, from: added)), added.formatted(.dateTime.day().month(.abbreviated))) }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private static func shortDate(_ iso: String) -> String? {
+        let parser = DateFormatter()
+        parser.dateFormat = "yyyy-MM-dd"
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        return parser.date(from: iso).map { $0.formatted(.dateTime.day().month(.abbreviated)) }
+    }
+
+    private func tile(_ label: String, _ big: String, _ small: String?, wide: Bool = false) -> some View {
+        VStack(spacing: 6) {
+            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text(big)
+                .font(.system(wide ? .title2 : .largeTitle, design: .serif).weight(.bold))
+                .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
+            if let small { Text(small).font(.subheadline).foregroundStyle(.secondary) }
+        }
+        .frame(width: wide ? 190 : 140, height: 120)
+        .padding(.horizontal, 6)
+        .background(Color(uiColor: .secondarySystemBackground).opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var totalDuration: TimeInterval? {
@@ -203,8 +310,6 @@ struct BookDetailView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
-
-                DownloadButton(book: book)
             }
             if fraction > 0, fraction < 0.995 {
                 VStack(spacing: 6) {
@@ -224,29 +329,38 @@ struct BookDetailView: View {
 
     private func playTitle(_ book: Book, isCurrent: Bool, fraction: Double) -> String {
         if isCurrent { return player.isPlaying ? "Pause" : "Resume" }
-        if fraction > 0 && fraction < 0.995 { return "Resume" }
+        if fraction > 0 && fraction < 0.995 {
+            if let remaining = model.remainingTime(book) { return "Resume \u{2022} \(TimeFormat.duration(remaining))" }
+            return "Resume"
+        }
         if fraction >= 0.995 { return "Listen Again" }
         return "Play"
     }
 
     private func about(_ summary: String) -> some View {
-        sectionCard("About") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(summary)
-                    .lineLimit(summaryExpanded ? nil : 5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button(summaryExpanded ? "Less" : "More") {
-                    withAnimation(.smooth) { summaryExpanded.toggle() }
-                }
-                .font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(summary)
+                .font(.body)
+                .lineLimit(summaryExpanded ? nil : 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(summaryExpanded ? "less" : "read more") {
+                withAnimation(.smooth) { summaryExpanded.toggle() }
             }
+            .font(.subheadline.weight(.semibold))
         }
+        .padding(.horizontal, 20)
     }
 
     private func trackList(_ book: Book) -> some View {
         let shown = showAllTracks ? tracks : Array(tracks.prefix(6))
         return sectionCard(tracks.count == 1 ? "File" : "Chapters") {
             VStack(spacing: 0) {
+                if tracks.count == 1 {
+                    Text(chaptersSearching ? "Looking for chapters in the file…" : "No chapters found in this file.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 8)
+                }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, track in
                     Button {
                         Task { await play(book, trackIndex: index) }

@@ -7,11 +7,58 @@ enum MP4Chapters {
     private struct Box { var type: String; var start: Int64; var size: Int64; var headerSize: Int64 }
 
     static func read(url: URL) async -> [Chapter] {
-        guard let source = Source(url: url), let moov = await findMoov(source), moov.size < 64_000_000 else { return [] }
-        guard let data = await source.read(moov.start + moov.headerSize, Int(moov.size - moov.headerSize)) else { return [] }
-        let bytes = [UInt8](data)
+        guard let source = Source(url: url), let moov = await findMoov(source) else { return [] }
+        // The audio track's sample tables can be tens of MB: fetch only what chapters need.
+        guard let bytes = await compactMoov(source, moov) else { return [] }
         if let chpl = chplChapters(in: bytes) { return chpl }
         return await quickTimeChapters(moov: bytes, source: source)
+    }
+
+    /// Reads moov's small boxes (udta, small tracks) and, from big tracks, only tkhd and tref.
+    private static func compactMoov(_ source: Source, _ moov: Box) async -> [UInt8]? {
+        var out: [UInt8] = []
+        var offset = moov.start + moov.headerSize
+        let end = moov.start + moov.size
+        func header(_ at: Int64) async -> Box? {
+            guard let data = await source.read(at, 16), data.count >= 8 else { return nil }
+            let b = [UInt8](data)
+            var size = Int64(be32(b, 0)); var head: Int64 = 8
+            if size == 1, b.count >= 16 { size = Int64(be64(b, 8)); head = 16 }
+            if size == 0 { size = end - at }
+            guard size >= head else { return nil }
+            return Box(type: String(bytes: b[4..<8], encoding: .isoLatin1) ?? "", start: at, size: size, headerSize: head)
+        }
+        var guardCount = 0
+        while offset + 8 <= end, guardCount < 200 {
+            guardCount += 1
+            guard let box = await header(offset) else { break }
+            defer { offset += box.size }
+            switch box.type {
+            case "udta" where box.size < 8_000_000:
+                if let data = await source.read(box.start, Int(box.size)) { out += [UInt8](data) }
+            case "trak":
+                if box.size < 1_000_000 {
+                    if let data = await source.read(box.start, Int(box.size)) { out += [UInt8](data) }
+                } else {
+                    var inner: [UInt8] = []
+                    var p = box.start + box.headerSize
+                    let trakEnd = box.start + box.size
+                    var count = 0
+                    while p + 8 <= trakEnd, count < 40 {
+                        count += 1
+                        guard let child = await header(p) else { break }
+                        if (child.type == "tkhd" || child.type == "tref"), child.size < 65_536,
+                           let data = await source.read(child.start, Int(child.size)) { inner += [UInt8](data) }
+                        p += child.size
+                    }
+                    let total = UInt32(inner.count + 8)
+                    out += [UInt8(total >> 24 & 255), UInt8(total >> 16 & 255), UInt8(total >> 8 & 255), UInt8(total & 255)]
+                    out += Array("trak".utf8) + inner
+                }
+            default: break
+            }
+        }
+        return out.isEmpty ? nil : out
     }
 
     // MARK: Locating moov
@@ -198,7 +245,7 @@ enum MP4Chapters {
                 try? handle.seek(toOffset: UInt64(offset))
                 return try? handle.read(upToCount: count)
             }
-            var request = URLRequest(url: url, timeoutInterval: 20)
+            var request = URLRequest(url: url, timeoutInterval: 30)
             request.setValue("bytes=\(offset)-\(offset + Int64(count) - 1)", forHTTPHeaderField: "Range")
             for (key, value) in PlexHTTP.mediaHeaders { request.setValue(value, forHTTPHeaderField: key) }
             guard let (data, response) = try? await PlexHTTP.session.data(for: request),
