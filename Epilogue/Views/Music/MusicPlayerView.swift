@@ -5,6 +5,7 @@ struct MusicMiniPlayer: View {
     @Environment(MusicEngine.self) private var music
     @Environment(AppModel.self) private var model
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @AppStorage("player.miniSkips") private var miniSkips = false
 
     var body: some View {
         if let track = music.current {
@@ -22,7 +23,7 @@ struct MusicMiniPlayer: View {
                         .frame(width: 28)
                 }
                 .buttonStyle(.plain)
-                if placement != .inline {
+                if miniSkips || placement != .inline {
                     Button { music.next() } label: { Image(systemName: "forward.fill") }
                         .buttonStyle(.plain)
                 }

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("player.skipForward") private var skipForward: Double = 30
     @AppStorage("player.smartRewind") private var smartRewind = true
     @AppStorage("player.shakeExtend") private var shakeExtend = true
+    @AppStorage("player.miniSkips") private var miniSkips = false
     @AppStorage(PlexStreamLoader.settingKey) private var proxyStreaming = true
     @AppStorage("player.liveActivity") private var liveActivity = true
     @AppStorage(CloudSync.enabledKey) private var iCloudSync = true
@@ -77,6 +78,7 @@ struct SettingsView: View {
                     Picker("Skip forward", selection: $skipForward) {
                         ForEach(intervals, id: \.self) { Text("\(Int($0)) seconds").tag($0) }
                     }
+                    Toggle("Skip buttons in narrow player", isOn: $miniSkips)
                     Toggle("Smart rewind", isOn: $smartRewind)
                     Toggle("Shake to extend sleep timer", isOn: $shakeExtend)
                     Toggle("Sleep timer Live Activity", isOn: $liveActivity)
@@ -84,7 +86,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Smart rewind goes back a few seconds when you resume after a pause, longer the longer you've been away. \"Stream through app connection\" is on by default because it starts reliably; turn it off if audio misbehaves (restart the book after changing it).")
+                    Text("\"Skip buttons in narrow player\" keeps them in the small pill shown while scrolling; long titles then scroll. Smart rewind goes back a few seconds when you resume after a pause, longer the longer you've been away. \"Stream through app connection\" is on by default because it starts reliably; turn it off if audio misbehaves (restart the book after changing it).")
                 }
 
                 Section {

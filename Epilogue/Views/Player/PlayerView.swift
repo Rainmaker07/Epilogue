@@ -6,6 +6,8 @@ struct MiniPlayerView: View {
     @Environment(AppModel.self) private var model
     /// Inline is the narrow pill beside the tab button, shown once the page has been scrolled.
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @AppStorage("player.miniSkips") private var miniSkips = false
+    private var showSkips: Bool { miniSkips || placement != .inline }
 
     var body: some View {
         if let book = player.book {
@@ -41,8 +43,8 @@ struct MiniPlayerView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The narrow pill keeps only play, so the title has room.
-            if placement != .inline {
+            // The narrow pill keeps only play, so the title has room, unless the setting says otherwise.
+            if showSkips {
                 Button { player.skipBackward() } label: {
                     Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))")
                 }
@@ -54,7 +56,7 @@ struct MiniPlayerView: View {
                     .frame(width: 28)
             }
             .buttonStyle(.plain)
-            if placement != .inline {
+            if showSkips {
                 Button { player.skipForward() } label: {
                     Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))")
                 }
