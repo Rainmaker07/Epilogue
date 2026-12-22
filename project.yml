@@ -112,8 +112,8 @@ targets:
     entitlements:
       path: Config/EpilogueWatch.entitlements
       properties:
-        com.apple.security.application-groups:
-          - group.$(EPILOGUE_BUNDLE_ID)
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(EPILOGUE_BUNDLE_ID).watchface
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID).watchkitapp
@@ -145,8 +145,8 @@ targets:
     entitlements:
       path: Config/EpilogueWatchWidgets.entitlements
       properties:
-        com.apple.security.application-groups:
-          - group.$(EPILOGUE_BUNDLE_ID)
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(EPILOGUE_BUNDLE_ID).watchface
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID).watchkitapp.widgets
