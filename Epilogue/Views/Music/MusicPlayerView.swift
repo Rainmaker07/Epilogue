@@ -4,6 +4,7 @@ struct MusicMiniPlayer: View {
     let onOpen: () -> Void
     @Environment(MusicEngine.self) private var music
     @Environment(AppModel.self) private var model
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
         if let track = music.current {
@@ -11,18 +12,20 @@ struct MusicMiniPlayer: View {
                 CoverView(url: model.imageURL(track.thumb, size: 120), title: "", cornerRadius: 6)
                     .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    MarqueeText(track.title).font(.subheadline.weight(.semibold))
                     Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button { music.togglePlayPause() } label: {
                     Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 28)
                 }
                 .buttonStyle(.plain)
-                Button { music.next() } label: { Image(systemName: "forward.fill") }
-                    .buttonStyle(.plain)
+                if placement != .inline {
+                    Button { music.next() } label: { Image(systemName: "forward.fill") }
+                        .buttonStyle(.plain)
+                }
             }
             .font(.title3)
             .padding(.horizontal, 14)

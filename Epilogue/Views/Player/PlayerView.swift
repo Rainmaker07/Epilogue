@@ -4,6 +4,8 @@ struct MiniPlayerView: View {
     let onOpen: () -> Void
     @Environment(PlayerEngine.self) private var player
     @Environment(AppModel.self) private var model
+    /// Inline is the narrow pill beside the tab button, shown once the page has been scrolled.
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
         if let book = player.book {
@@ -31,29 +33,33 @@ struct MiniPlayerView: View {
             CoverView(url: model.imageURL(book.thumb, size: 120), title: book.title, cornerRadius: 6)
                 .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(book.title)
+                MarqueeText(book.title)
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
                 Text(chapter ?? book.author)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 4)
-            Button { player.skipBackward() } label: {
-                Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The narrow pill keeps only play, so the title has room.
+            if placement != .inline {
+                Button { player.skipBackward() } label: {
+                    Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))")
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Button(action: toggle) {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 28)
             }
             .buttonStyle(.plain)
-            Button { player.skipForward() } label: {
-                Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))")
+            if placement != .inline {
+                Button { player.skipForward() } label: {
+                    Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))")
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .font(.title3)
         .padding(.horizontal, 14)
