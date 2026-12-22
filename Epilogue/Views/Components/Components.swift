@@ -3,54 +3,6 @@ import SwiftUI
 import CryptoKit
 import UIKit
 
-// MARK: - Text
-
-/// One line of text. If it doesn't fit, it scrolls past instead of being cut off.
-struct MarqueeText: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var width: CGFloat = 0
-    private let gap: CGFloat = 40
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        // The hidden copy gives the line its height and takes whatever width there is.
-        Text(text).lineLimit(1).hidden()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                if reduceMotion {
-                    Text(text).lineLimit(1)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        Text(text).lineLimit(1)
-                        scrolling
-                    }
-                }
-            }
-            .clipped()
-            .accessibilityElement()
-            .accessibilityLabel(text)
-    }
-
-    private var scrolling: some View {
-        HStack(spacing: gap) {
-            Text(text).fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            Text(text).fixedSize()
-        }
-        .keyframeAnimator(initialValue: CGFloat.zero, repeating: width > 0) { content, x in
-            content.offset(x: x)
-        } keyframes: { _ in
-            // Rest at the start, then move until the second copy sits where the first one was.
-            LinearKeyframe(0, duration: 2)
-            LinearKeyframe(-(width + gap), duration: Double(width + gap) / 30)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .id(text)
-    }
-}
-
 // MARK: - Images
 
 /// Loads images through memory, then a persistent disk cache, then the network. Pictures that have been seen once stay available offline.

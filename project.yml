@@ -4,6 +4,7 @@ options:
   deploymentTarget:
     iOS: "26.0"
     tvOS: "26.0"
+    watchOS: "10.0"   # the original Apple Watch SE stops at watchOS 10
   createIntermediateGroups: true
   developmentLanguage: en
 settings:
@@ -23,8 +24,10 @@ targets:
     sources:
       - path: Epilogue
       - path: Shared
+      - path: WatchShared
     dependencies:
       - target: EpilogueWidgets
+      - target: EpilogueWatch
     entitlements:
       path: Config/Epilogue.entitlements
       properties:
@@ -88,6 +91,72 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
     info:
       path: EpilogueWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Epilogue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  EpilogueWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: EpilogueWatch
+      - path: WatchShared
+      - path: Epilogue/Model
+        includes: [Formatting.swift]
+      - path: Epilogue/Views/Components
+        includes: [MarqueeText.swift]
+    dependencies:
+      - target: EpilogueWatchWidgets
+    entitlements:
+      path: Config/EpilogueWatch.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(EPILOGUE_BUNDLE_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID).watchkitapp
+        PRODUCT_NAME: EpilogueWatch
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+    info:
+      path: EpilogueWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Epilogue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: $(EPILOGUE_BUNDLE_ID)
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+  EpilogueWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: EpilogueWatchWidgets
+      - path: WatchShared
+    entitlements:
+      path: Config/EpilogueWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(EPILOGUE_BUNDLE_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID).watchkitapp.widgets
+        PRODUCT_NAME: EpilogueWatchWidgets
+        TARGETED_DEVICE_FAMILY: "4"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+    info:
+      path: EpilogueWatchWidgets/Info.plist
       properties:
         CFBundleDisplayName: Epilogue
         CFBundleShortVersionString: $(MARKETING_VERSION)

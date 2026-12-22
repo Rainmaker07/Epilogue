@@ -1,6 +1,6 @@
 # Epilogue: working rules
 
-Native Plex audiobook + music player. Targets: `Epilogue` (iOS), `EpilogueWidgets`, `EpilogueTV` (tvOS). Project is generated from `project.yml` (XcodeGen). No Swift compiler in the dev container; builds run on GitHub macOS runners.
+Native Plex audiobook + music player. Targets: `Epilogue` (iOS), `EpilogueWidgets`, `EpilogueTV` (tvOS), `EpilogueWatch` + `EpilogueWatchWidgets` (Apple Watch remote, embedded in the iOS app, watchOS 10+ because of an original SE). Project is generated from `project.yml` (XcodeGen). No Swift compiler in the dev container; builds run on GitHub macOS runners.
 
 ## Feature parity (standing rule, queue model)
 
@@ -14,7 +14,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 - If the user says "exclude <platform>" for a run, that platform is skipped even if it has a backlog.
 
 ### Platform-impossible (never backlog)
-Offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
+Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
 - Small "now playing" button: long titles scroll instead of being cut off (iOS `MarqueeText` in `Components.swift`; `TVMainView` still truncates).

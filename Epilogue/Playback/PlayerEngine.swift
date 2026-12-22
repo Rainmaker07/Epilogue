@@ -602,6 +602,14 @@ final class PlayerEngine {
         }
     }
 
+    /// Adds time to a running minutes timer; an end-of-chapter timer moves on by one chapter.
+    func addSleepTime(minutes: Int) {
+        guard let sleepDeadline else { extendSleepTimer(); return }
+        self.sleepDeadline = max(sleepDeadline, Date()).addingTimeInterval(TimeInterval(minutes * 60))
+        player.volume = 1
+        refreshLiveActivity()
+    }
+
     // MARK: - Live Activity
 
     private var sleepEndDate: Date? {

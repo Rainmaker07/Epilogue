@@ -24,6 +24,8 @@ final class AppContext {
     let model: AppModel
     let player: PlayerEngine
     let music: MusicEngine
+    /// The Apple Watch remote.
+    private let watch: WatchBridge
     private var started = false
 
     private init() {
@@ -31,6 +33,7 @@ final class AppContext {
         self.model = model
         player = PlayerEngine()
         music = MusicEngine(model: model)
+        watch = WatchBridge(model: model, player: player, music: music)
         player.onActivate = { [weak music] in music?.deactivate() }
         music.onActivate = { [weak player] in player?.deactivate() }
         player.onError = { [weak model] message in model?.errorMessage = message }
@@ -46,6 +49,9 @@ final class AppContext {
         )
         music.onQueueChange = { [weak model] in model?.cloud.queueDidChange() }
         _ = NetworkMonitor.shared
+        // Also when the watch launches the app in the background, so before any screen exists.
+        watch.ensureReady = { [weak self] in await self?.ensureReady() ?? false }
+        watch.start()
     }
 
     /// Safe to call repeatedly; the work isn't tied to any view's lifetime.
