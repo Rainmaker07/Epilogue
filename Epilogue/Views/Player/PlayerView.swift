@@ -407,8 +407,8 @@ struct ChaptersAndBookmarksView: View {
                     HStack {
                         Text(chapter.title)
                             .fontWeight(chapter.id == player.currentChapter?.id ? .semibold : .regular)
-                            .lineLimit(2)
-                        Spacer()
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 20)
                         Text(TimeFormat.clock(chapter.duration))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)

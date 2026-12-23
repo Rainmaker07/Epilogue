@@ -134,24 +134,27 @@ struct BookDetailView: View {
                 Button {
                     Task { await player.start(book, model: model, from: chapter.start) }
                 } label: {
-                    HStack {
-                        Text(chapter.title).lineLimit(1)
-                        Spacer()
+                    HStack(spacing: 28) {
+                        // Long names wrap instead of being cut off.
+                        Text(chapter.title)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Group {
                             if index == current && player.book?.id == book.id { ChapterCountdown(end: chapter.end) }
                             else { Text(TimeFormat.clock(length)) }
                         }
-                            .font(.body.monospacedDigit())
+                            .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    .font(.title3)
+                    .font(.body)
                     .padding(.horizontal, 20)
-                    .frame(minHeight: 60)
+                    .padding(.vertical, 15)
                     .background(index == current ? Color.accentColor.opacity(0.28) : .clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if index < shown.count - 1 { Divider().padding(.leading, 20) }
+                if index < shown.count - 1 { Divider().padding(.horizontal, 20) }
             }
             if fileChapters.count > 12 {
                 Button(showAllTracks ? "Show Less" : "Show All \(fileChapters.count)") {
@@ -183,7 +186,7 @@ struct BookDetailView: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.chapterTitle ?? "Bookmark").lineLimit(1)
+                                    Text(item.chapterTitle ?? "Bookmark").multilineTextAlignment(.leading)
                                     if !item.note.isEmpty {
                                         Text(item.note).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                                     }
@@ -416,8 +419,9 @@ struct BookDetailView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 30, alignment: .leading)
                             Text(track.title.nonEmpty ?? "Part \(index + 1)")
-                                .lineLimit(1)
-                            Spacer()
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 20)
                             if (track.viewCount ?? 0) > 0 {
                                 Image(systemName: "checkmark").font(.caption).foregroundStyle(.secondary)
                             }

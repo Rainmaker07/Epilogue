@@ -18,6 +18,7 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
 - Small "now playing" button: long titles scroll instead of being cut off (iOS `MarqueeText` in `Components.swift`; `TVMainView` still truncates).
+- Long chapter, part and bookmark names wrap onto more lines instead of being cut off (iOS `BookDetailView`; `TVBookDetail.row` still uses one line).
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
