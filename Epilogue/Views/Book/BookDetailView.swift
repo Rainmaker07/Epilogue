@@ -144,10 +144,10 @@ struct BookDetailView: View {
                             if index == current && player.book?.id == book.id { ChapterCountdown(end: chapter.end) }
                             else { Text(TimeFormat.clock(length)) }
                         }
-                            .font(.callout.monospacedDigit())
+                            .font(.ui(.callout).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    .font(.body)
+                    .font(.ui(.body))
                     .padding(.horizontal, 20)
                     .padding(.vertical, 15)
                     .background(index == current ? Color.accentColor.opacity(0.28) : .clear)
@@ -160,7 +160,7 @@ struct BookDetailView: View {
                 Button(showAllTracks ? "Show Less" : "Show All \(fileChapters.count)") {
                     withAnimation(.smooth) { showAllTracks.toggle() }
                 }
-                .font(.subheadline.weight(.semibold))
+                .font(.ui(.subheadline, .semibold))
                 .padding(.vertical, 14)
             }
         }
@@ -188,12 +188,12 @@ struct BookDetailView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.chapterTitle ?? "Bookmark").multilineTextAlignment(.leading)
                                     if !item.note.isEmpty {
-                                        Text(item.note).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                        Text(item.note).font(.ui(.subheadline)).foregroundStyle(.secondary).lineLimit(2)
                                     }
                                 }
                                 Spacer()
                                 Text(TimeFormat.clock(item.position))
-                                    .font(.body.monospacedDigit()).foregroundStyle(.secondary)
+                                    .font(.ui(.body).monospacedDigit()).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 20).padding(.vertical, 12)
                             .contentShape(Rectangle())
@@ -227,11 +227,11 @@ struct BookDetailView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.end.formatted(date: .abbreviated, time: .shortened))
                                     Text("\(TimeFormat.clock(item.from)) \u{2192} \(TimeFormat.clock(item.to))")
-                                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                        .font(.ui(.subheadline).monospacedDigit()).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Text(TimeFormat.duration(item.seconds))
-                                    .font(.body).foregroundStyle(.secondary)
+                                    .font(.ui(.body)).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 20).padding(.vertical, 12)
                             .contentShape(Rectangle())
@@ -274,11 +274,11 @@ struct BookDetailView: View {
 
     private func tile(_ label: String, _ big: String, _ small: String?, wide: Bool = false) -> some View {
         VStack(spacing: 6) {
-            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text(label).font(.ui(.subheadline, .medium)).foregroundStyle(.secondary)
             Text(big)
-                .font(.system(wide ? .title2 : .largeTitle, design: .serif).weight(.bold))
+                .font(.display(wide ? .title2 : .largeTitle, .bold))
                 .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
-            if let small { Text(small).font(.subheadline).foregroundStyle(.secondary) }
+            if let small { Text(small).font(.ui(.subheadline)).foregroundStyle(.secondary) }
         }
         .frame(width: wide ? 190 : 140, height: 120)
         .padding(.horizontal, 6)
@@ -300,31 +300,31 @@ struct BookDetailView: View {
                 .padding(.top, 12)
             VStack(spacing: 6) {
                 Text(book.title)
-                    .font(.system(.title, design: .serif).weight(.bold))
+                    .font(.display(.title, .bold))
                     .multilineTextAlignment(.center)
                 if let subtitle = book.subtitle {
                     Text(subtitle)
-                        .font(.system(.title3, design: .serif))
+                        .font(.display(.title3))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
                 if let authorID = book.authorID {
                     NavigationLink(value: Route.author(authorID)) {
-                        Text(book.author).font(.headline).foregroundStyle(.tint)
+                        Text(book.author).font(.ui(.headline)).foregroundStyle(.tint)
                     }
                     .buttonStyle(.plain)
                 } else {
-                    Text(book.author).font(.headline)
+                    Text(book.author).font(.ui(.headline))
                 }
                 if !book.narrators.isEmpty {
                     Text("Narrated by \(book.narrators.joined(separator: ", "))")
-                        .font(.subheadline)
+                        .font(.ui(.subheadline))
                         .foregroundStyle(.secondary)
                 }
                 if let series = book.series, let label = book.seriesLabel {
                     NavigationLink(value: Route.series(series)) {
                         Label(label, systemImage: "square.stack.3d.up")
-                            .font(.subheadline.weight(.medium))
+                            .font(.ui(.subheadline, .medium))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
@@ -352,7 +352,7 @@ struct BookDetailView: View {
                         }
                         Text(playTitle(book, isCurrent: isCurrent, fraction: fraction))
                     }
-                    .font(.headline)
+                    .font(.ui(.headline))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
@@ -367,7 +367,7 @@ struct BookDetailView: View {
                         Spacer()
                         if let remaining = model.remainingTime(book) { Text("\(TimeFormat.duration(remaining)) left") }
                     }
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundStyle(.secondary)
                 }
             }
@@ -388,13 +388,13 @@ struct BookDetailView: View {
     private func about(_ summary: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(summary)
-                .font(.body)
+                .font(.ui(.body))
                 .lineLimit(summaryExpanded ? nil : 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(summaryExpanded ? "less" : "read more") {
                 withAnimation(.smooth) { summaryExpanded.toggle() }
             }
-            .font(.subheadline.weight(.semibold))
+            .font(.ui(.subheadline, .semibold))
         }
         .padding(.horizontal, 20)
     }
@@ -405,7 +405,7 @@ struct BookDetailView: View {
             VStack(spacing: 0) {
                 if tracks.count == 1 {
                     Text(chaptersSearching ? "Looking for chapters in the file…" : "No chapters found in this file.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.ui(.footnote)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 8)
                 }
@@ -415,7 +415,7 @@ struct BookDetailView: View {
                     } label: {
                         HStack {
                             Text("\(index + 1)")
-                                .font(.subheadline.monospacedDigit())
+                                .font(.ui(.subheadline).monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 30, alignment: .leading)
                             Text(track.title.nonEmpty ?? "Part \(index + 1)")
@@ -423,10 +423,10 @@ struct BookDetailView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 20)
                             if (track.viewCount ?? 0) > 0 {
-                                Image(systemName: "checkmark").font(.caption).foregroundStyle(.secondary)
+                                Image(systemName: "checkmark").font(.ui(.caption)).foregroundStyle(.secondary)
                             }
                             Text(TimeFormat.clock(track.seconds))
-                                .font(.subheadline.monospacedDigit())
+                                .font(.ui(.subheadline).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 10)
@@ -439,7 +439,7 @@ struct BookDetailView: View {
                     Button(showAllTracks ? "Show Less" : "Show All \(tracks.count)") {
                         withAnimation(.smooth) { showAllTracks.toggle() }
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.ui(.subheadline, .semibold))
                     .padding(.top, 10)
                 }
             }
@@ -462,17 +462,17 @@ struct BookDetailView: View {
                     if let added = book.addedAt { detailRow("Added", added.formatted(date: .abbreviated, time: .omitted)) }
                     if !tracks.isEmpty { detailRow("Files", "\(tracks.count)") }
                 }
-                .font(.subheadline)
+                .font(.ui(.subheadline))
                 if !book.genres.isEmpty {
-                    Text("Genres").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("Genres").font(.ui(.caption, .semibold)).foregroundStyle(.secondary)
                     ChipList(items: book.genres) { Route.genre($0) }
                 }
                 if !book.collections.isEmpty {
-                    Text("Collections").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("Collections").font(.ui(.caption, .semibold)).foregroundStyle(.secondary)
                     ChipList(items: book.collections) { Route.collection($0) }
                 }
                 if !book.tags.isEmpty {
-                    Text("Tags").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("Tags").font(.ui(.caption, .semibold)).foregroundStyle(.secondary)
                     ChipList(items: book.tags)
                 }
             }
@@ -489,7 +489,7 @@ struct BookDetailView: View {
 
     private func sectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(.title3, design: .serif).weight(.bold))
+            Text(title).font(.display(.title3, .bold))
             content()
         }
         .padding(18)

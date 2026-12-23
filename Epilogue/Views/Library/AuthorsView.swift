@@ -9,10 +9,10 @@ struct AuthorsView: View {
                 HStack(spacing: 14) {
                     AuthorAvatar(url: model.imageURL(author.thumb, size: 160), name: author.name, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(author.name).font(.headline)
+                        Text(author.name).font(.ui(.headline))
                         let count = model.bookCount(byAuthor: author.id)
                         Text(count == 1 ? "1 book" : "\(count) books")
-                            .font(.subheadline)
+                            .font(.ui(.subheadline))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -39,11 +39,11 @@ struct AuthorDetailView: View {
                         .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                         .padding(.top, 8)
                     Text(author.name)
-                        .font(.system(.largeTitle, design: .serif).weight(.bold))
+                        .font(.display(.largeTitle, .bold))
                         .multilineTextAlignment(.center)
                     if let bio = author.summary.nonEmpty {
                         Text(bio)
-                            .font(.body)
+                            .font(.ui(.body))
                             .foregroundStyle(.secondary)
                             .lineLimit(bioExpanded ? nil : 4)
                             .onTapGesture { withAnimation { bioExpanded.toggle() } }
@@ -99,14 +99,14 @@ struct SeriesListView: View {
                     HStack(spacing: 16) {
                         StackedCovers(books: group.books)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(group.name).font(.headline)
+                            Text(group.name).font(.ui(.headline))
                             Text(group.books.count == 1 ? "1 book" : "\(group.books.count) books")
-                                .font(.subheadline)
+                                .font(.ui(.subheadline))
                                 .foregroundStyle(.secondary)
                             if group.isPlaylist {
-                                Label("Playlist", systemImage: "music.note.list").font(.caption).foregroundStyle(.tertiary)
+                                Label("Playlist", systemImage: "music.note.list").font(.ui(.caption)).foregroundStyle(.tertiary)
                             } else if let author = group.books.first?.author {
-                                Text(author).font(.caption).foregroundStyle(.tertiary)
+                                Text(author).font(.ui(.caption)).foregroundStyle(.tertiary)
                             }
                         }
                     }

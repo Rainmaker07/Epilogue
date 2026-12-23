@@ -17,9 +17,9 @@ struct SignInView: View {
                 AppMark(size: 112)
                 VStack(spacing: 10) {
                     Text("Epilogue")
-                        .font(.system(size: 46, weight: .bold, design: .serif))
+                        .font(.display(size: 46, .bold))
                     Text("Your audiobooks, beautifully told.")
-                        .font(.title3)
+                        .font(.ui(.title3))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -31,7 +31,7 @@ struct SignInView: View {
                             if waiting { ProgressView().tint(.white) }
                             Text(waiting ? "Waiting for Plex…" : "Sign in with Plex")
                         }
-                        .font(.headline)
+                        .font(.ui(.headline))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                     }
@@ -54,7 +54,7 @@ struct SignInView: View {
                         }
                         .padding(.top, 8)
                     }
-                    .font(.footnote)
+                    .font(.ui(.footnote))
                     .tint(Color.secondary)
                 }
                 .padding(20)

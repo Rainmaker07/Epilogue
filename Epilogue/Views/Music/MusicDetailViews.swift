@@ -23,15 +23,15 @@ struct AlbumDetailView: View {
                         .padding(.top, 12)
                     VStack(spacing: 6) {
                         Text(album.title)
-                            .font(.system(.title, design: .serif).weight(.bold))
+                            .font(.display(.title, .bold))
                             .multilineTextAlignment(.center)
                         if let artistID = album.parentRatingKey {
                             NavigationLink(value: MusicRoute.artist(artistID)) {
-                                Text(album.parentTitle ?? "").font(.headline).foregroundStyle(.tint)
+                                Text(album.parentTitle ?? "").font(.ui(.headline)).foregroundStyle(.tint)
                             }
                             .buttonStyle(.plain)
                         }
-                        Text(subtitle(album, tracks: tracks)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(subtitle(album, tracks: tracks)).font(.ui(.subheadline)).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal)
 
@@ -47,7 +47,7 @@ struct AlbumDetailView: View {
                         MusicDownloadButton(key: model.music.albumKey(albumID), title: album.title) {
                             try await model.server?.cachedChildren(albumID) ?? []
                         }
-                        HeartButton(id: albumID, rating: album.userRating).font(.title3)
+                        HeartButton(id: albumID, rating: album.userRating).font(.ui(.title3))
                     }
                     .controlSize(.large)
                     .padding(.horizontal, 20)
@@ -55,7 +55,7 @@ struct AlbumDetailView: View {
 
                     trackList(tracks)
                     if let summary = album.summary?.nonEmpty {
-                        Text(summary).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20)
+                        Text(summary).font(.ui(.footnote)).foregroundStyle(.secondary).padding(.horizontal, 20)
                     }
                 }
                 .padding(.bottom, 32)
@@ -90,7 +90,7 @@ struct AlbumDetailView: View {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { offset, track in
                 if discs > 1, offset == 0 || track.discNumber != tracks[offset - 1].discNumber {
                     Text("Disc \(track.discNumber ?? 1)")
-                        .font(.footnote.weight(.semibold))
+                        .font(.ui(.footnote, .semibold))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 12)
@@ -124,7 +124,7 @@ struct ArtistDetailView: View {
                         .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                         .padding(.top, 8)
                     Text(artist.title)
-                        .font(.system(.largeTitle, design: .serif).weight(.bold))
+                        .font(.display(.largeTitle, .bold))
                         .multilineTextAlignment(.center)
                     HStack(spacing: 12) {
                         Button { Task { await playAll(shuffled: false) } } label: {
@@ -140,7 +140,7 @@ struct ArtistDetailView: View {
                     .padding(.horizontal, 20)
                     if let bio = artist.summary?.nonEmpty {
                         Text(bio)
-                            .font(.body)
+                            .font(.ui(.body))
                             .foregroundStyle(.secondary)
                             .lineLimit(bioExpanded ? nil : 4)
                             .onTapGesture { withAnimation { bioExpanded.toggle() } }
@@ -183,10 +183,10 @@ struct PlaylistDetailView: View {
                             .frame(maxWidth: 220)
                             .shadow(color: .black.opacity(0.3), radius: 18, y: 10)
                         Text(playlist.title)
-                            .font(.system(.title, design: .serif).weight(.bold))
+                            .font(.display(.title, .bold))
                             .multilineTextAlignment(.center)
                         Text("\(tracks.count) songs · \(TimeFormat.duration(tracks.reduce(0) { $0 + $1.duration }))")
-                            .font(.subheadline)
+                            .font(.ui(.subheadline))
                             .foregroundStyle(.secondary)
                         HStack(spacing: 12) {
                             Button { music.play(tracks, startAt: 0, shuffled: false) } label: {

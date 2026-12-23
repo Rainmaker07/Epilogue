@@ -195,10 +195,10 @@ struct CoverView: View {
         .overlay {
             VStack(spacing: 6) {
                 Image(systemName: "book.closed.fill")
-                    .font(.title2)
+                    .font(.ui(.title2))
                 if !title.isEmpty {
                     Text(title)
-                        .font(.system(.caption, design: .serif).weight(.semibold))
+                        .font(.display(.caption, .semibold))
                         .multilineTextAlignment(.center)
                         .lineLimit(3)
                         .padding(.horizontal, 8)
@@ -223,7 +223,7 @@ struct AuthorAvatar: View {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Text(initials)
-                        .font(.system(size: size * 0.38, weight: .semibold, design: .serif))
+                        .font(.display(size: size * 0.38, .semibold))
                         .foregroundStyle(.white)
                 }
             }
@@ -349,7 +349,7 @@ struct ChipList: View {
 
     private func chip(_ text: String) -> some View {
         Text(text)
-            .font(.subheadline)
+            .font(.ui(.subheadline))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .glassEffect(.regular.interactive(), in: Capsule())
@@ -378,7 +378,7 @@ struct TokenEditor: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)
                         }
-                        .font(.subheadline)
+                        .font(.ui(.subheadline))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(Capsule().fill(Color.secondary.opacity(0.15)))
@@ -448,7 +448,7 @@ struct OfflineBanner: View {
     var body: some View {
         if !model.isOnline {
             Label("Offline — showing your saved library", systemImage: "icloud.slash")
-                .font(.footnote.weight(.medium))
+                .font(.ui(.footnote, .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 20)
         }

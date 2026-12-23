@@ -97,14 +97,14 @@ struct EqualizerView: View {
                 ForEach(0..<10, id: \.self) { band in
                     HStack {
                         Text(label(EQParams.frequencies[band]))
-                            .font(.subheadline.monospacedDigit())
+                            .font(.ui(.subheadline).monospacedDigit())
                             .frame(width: 56, alignment: .leading)
                         Slider(
                             value: Binding(get: { Double(eq.gains[band]) }, set: { eq.setGain(band, Float($0)) }),
                             in: -12...12, step: 0.5
                         )
                         Text(String(format: "%+.1f", eq.gains[band]))
-                            .font(.caption.monospacedDigit())
+                            .font(.ui(.caption).monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: 44, alignment: .trailing)
                     }
@@ -157,7 +157,7 @@ struct LastFMSection: View {
                 }
                 .disabled(busy || apiKey.isEmpty || secret.isEmpty || username.isEmpty || password.isEmpty)
             }
-            if let message { Text(message).font(.footnote).foregroundStyle(.red) }
+            if let message { Text(message).font(.ui(.footnote)).foregroundStyle(.red) }
         } header: {
             Text("Last.fm")
         } footer: {

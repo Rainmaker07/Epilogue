@@ -14,7 +14,7 @@ struct MusicHomeView: View {
                 if !music.playlists.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Playlists")
-                            .font(.system(.title2, design: .serif).weight(.bold))
+                            .font(.display(.title2, .bold))
                             .padding(.horizontal, 20)
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 16) {
@@ -23,7 +23,7 @@ struct MusicHomeView: View {
                                         VStack(alignment: .leading, spacing: 8) {
                                             CoverView(url: model.imageURL(playlist.composite, size: 400), title: playlist.title)
                                                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
-                                            Text(playlist.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                            Text(playlist.title).font(.ui(.subheadline, .semibold)).lineLimit(1)
                                         }
                                         .frame(width: 150)
                                     }
@@ -103,7 +103,7 @@ struct MusicLibraryView: View {
             NavigationLink(value: MusicRoute.artist(artist.ratingKey)) {
                 HStack(spacing: 14) {
                     AuthorAvatar(url: model.imageURL(artist.thumb, size: 160), name: artist.title, size: 50)
-                    Text(artist.title).font(.headline)
+                    Text(artist.title).font(.ui(.headline))
                 }
                 .padding(.vertical, 2)
             }
@@ -142,7 +142,7 @@ struct MusicLibraryView: View {
                                     .frame(width: 44, height: 44)
                                 VStack(alignment: .leading) {
                                     Text(album.title).lineLimit(1)
-                                    Text(album.parentTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                    Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -181,7 +181,7 @@ struct MusicLibraryView: View {
                                     .frame(width: 48, height: 48)
                                 VStack(alignment: .leading) {
                                     Text(album.title).lineLimit(1)
-                                    Text(album.parentTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                    Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -230,9 +230,9 @@ struct PlaylistsView: View {
                     CoverView(url: model.imageURL(playlist.composite, size: 160), title: "", cornerRadius: 8)
                         .frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(playlist.title).font(.headline).lineLimit(1)
+                        Text(playlist.title).font(.ui(.headline)).lineLimit(1)
                         Text("\(playlist.leafCount ?? 0) songs\(playlist.smart == true ? " · Smart" : "")")
-                            .font(.subheadline)
+                            .font(.ui(.subheadline))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -324,7 +324,7 @@ struct MusicSearchView: View {
                                     .frame(width: 44, height: 44)
                                 VStack(alignment: .leading) {
                                     Text(album.title).lineLimit(1)
-                                    Text(album.parentTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                    Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary)
                                 }
                             }
                         }

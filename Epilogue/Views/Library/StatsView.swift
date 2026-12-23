@@ -55,19 +55,19 @@ struct StatsView: View {
                 if !top.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Most Listened")
-                            .font(.system(.title3, design: .serif).weight(.bold))
+                            .font(.display(.title3, .bold))
                         ForEach(top) { item in
                             NavigationLink(value: Route.book(item.book.id)) {
                                 HStack(spacing: 12) {
                                     CoverView(url: model.imageURL(item.book.thumb, size: 160), title: item.book.title, cornerRadius: 6)
                                         .frame(width: 44, height: 44)
                                     VStack(alignment: .leading) {
-                                        Text(item.book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                        Text(item.book.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(item.book.title).font(.ui(.subheadline, .semibold)).lineLimit(1)
+                                        Text(item.book.author).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer()
                                     Text(TimeFormat.duration(item.seconds))
-                                        .font(.subheadline.monospacedDigit())
+                                        .font(.ui(.subheadline).monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -80,7 +80,7 @@ struct StatsView: View {
                 }
 
                 Text("All time: \(TimeFormat.duration(stats.total)). Time is counted in book time, so listening at 2× counts double.")
-                    .font(.footnote)
+                    .font(.ui(.footnote))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -109,8 +109,8 @@ struct StatsView: View {
     private func tile(_ title: String, _ value: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Image(systemName: symbol).foregroundStyle(.tint)
-            Text(value).font(.system(.title2, design: .serif).weight(.bold)).minimumScaleFactor(0.7).lineLimit(1)
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.display(.title2, .bold)).minimumScaleFactor(0.7).lineLimit(1)
+            Text(title).font(.ui(.caption)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -128,7 +128,7 @@ struct StatsPill: View {
         let today = model.stats.dayTotals[StatsStore.dayKey(Date())] ?? 0
         Button { showStats = true } label: {
             Label(today < 60 ? "Today" : TimeFormat.duration(today), systemImage: "chart.bar.xaxis")
-                .font(.subheadline.weight(.semibold))
+                .font(.ui(.subheadline, .semibold))
         }
         .accessibilityLabel("Listening stats")
         .sheet(isPresented: $showStats) {

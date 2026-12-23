@@ -43,10 +43,10 @@ struct BookTile: View {
                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.ui(.subheadline, .semibold))
                     .lineLimit(1)
                 Text(book.author)
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -77,7 +77,7 @@ struct BookTile: View {
                 Image(systemName: "checkmark.circle.fill")
             }
         }
-        .font(.callout)
+        .font(.ui(.callout))
         .foregroundStyle(.white, .black.opacity(0.5))
         .padding(6)
     }
@@ -92,20 +92,20 @@ struct BookRow: View {
         HStack(spacing: 14) {
             if let leading {
                 Text(leading)
-                    .font(.system(.title3, design: .serif).weight(.semibold))
+                    .font(.display(.title3, .semibold))
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 28)
             }
             CoverView(url: model.imageURL(book.thumb, size: 200), title: book.title, cornerRadius: 6)
                 .frame(width: 60, height: 60)
             VStack(alignment: .leading, spacing: 3) {
-                Text(book.title).font(.headline).lineLimit(2)
-                Text(book.author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(book.title).font(.ui(.headline)).lineLimit(2)
+                Text(book.author).font(.ui(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
                 let fraction = model.progressFraction(book)
                 if fraction > 0, fraction < 0.995 {
                     ProgressView(value: fraction).tint(.accentColor)
                 } else if model.isFinished(book) {
-                    Label("Finished", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary)
+                    Label("Finished", systemImage: "checkmark").font(.ui(.caption)).foregroundStyle(.secondary)
                 }
             }
         }

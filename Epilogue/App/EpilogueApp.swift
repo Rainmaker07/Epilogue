@@ -104,6 +104,8 @@ struct RootView: View {
                 if model.mode == .music { MusicTabView() } else { MainTabView() }
             }
         }
+        // Text without a style of its own; nil keeps Apple's font.
+        .environment(\.font, TypefaceSetting.shared.choice.isForAllText ? Font.ui(.body) : nil)
         .animation(.smooth, value: model.phase)
         .alert(
             "Something went wrong",

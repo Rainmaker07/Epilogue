@@ -52,7 +52,7 @@ struct MetadataEditorView: View {
                     epilogueField("Book number", text: $draft.seriesIndex)
                         .keyboardType(.decimalPad)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Plex collections").font(.caption).foregroundStyle(.secondary)
+                        Text("Plex collections").font(.ui(.caption)).foregroundStyle(.secondary)
                         TokenEditor(placeholder: "Add collection", tokens: $draft.collections)
                     }
                 }
@@ -155,7 +155,7 @@ struct MetadataEditorView: View {
                             newCoverData = nil
                             photoItem = nil
                         }
-                        .font(.subheadline)
+                        .font(.ui(.subheadline))
                     }
                 }
             }
@@ -191,7 +191,7 @@ struct MetadataEditorView: View {
 struct EpilogueBadge: View {
     var body: some View {
         Image(systemName: "iphone")
-            .font(.caption)
+            .font(.ui(.caption))
             .foregroundStyle(.tertiary)
             .accessibilityLabel("Stored in Epilogue")
     }
@@ -206,7 +206,7 @@ struct TrackTitlesEditor: View {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                 HStack {
                     Text("\(index + 1)")
-                        .font(.subheadline.monospacedDigit())
+                        .font(.ui(.subheadline).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .frame(width: 32, alignment: .leading)
                     TextField("Title", text: Binding(

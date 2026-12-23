@@ -52,6 +52,23 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.music
+        UIAppFonts:
+          - Figtree-Bold.ttf
+          - Figtree-Medium.ttf
+          - Figtree-Regular.ttf
+          - Figtree-SemiBold.ttf
+          - Fraunces-Bold.ttf
+          - Fraunces-Regular.ttf
+          - Fraunces-SemiBold.ttf
+          - Literata-Bold.ttf
+          - Literata-Regular.ttf
+          - Literata-SemiBold.ttf
+          - Lora-Bold.ttf
+          - Lora-Regular.ttf
+          - Lora-SemiBold.ttf
+          - SourceSerif4-Bold.ttf
+          - SourceSerif4-Regular.ttf
+          - SourceSerif4-SemiBold.ttf
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIApplicationSupportsIndirectInputEvents: true

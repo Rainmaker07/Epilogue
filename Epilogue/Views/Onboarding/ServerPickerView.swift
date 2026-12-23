@@ -17,13 +17,13 @@ struct ServerPickerView: View {
                     } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "server.rack")
-                                .font(.title2)
+                                .font(.ui(.title2))
                                 .foregroundStyle(.tint)
                                 .frame(width: 36)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(server.name).font(.headline)
+                                Text(server.name).font(.ui(.headline))
                                 Text(server.owned ? "Your server" : "Shared with you")
-                                    .font(.subheadline)
+                                    .font(.ui(.subheadline))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -81,7 +81,7 @@ struct LibraryPickerView: View {
                     } label: {
                         HStack {
                             Label(section.title, systemImage: "books.vertical.fill")
-                                .font(.headline)
+                                .font(.ui(.headline))
                             Spacer()
                             Image(systemName: chosen.contains(section.key) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(chosen.contains(section.key) ? Color.accentColor : .secondary)

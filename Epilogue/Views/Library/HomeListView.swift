@@ -10,7 +10,7 @@ struct HomeListView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text(books.count == 1 ? "1 book" : "\(books.count) books")
-                    .font(.system(.headline, design: .serif))
+                    .font(.display(.headline, .semibold))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -44,25 +44,25 @@ struct HomeListRow: View {
                     .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                 VStack(alignment: .leading, spacing: 5) {
                     Text([book.author, book.year.map(String.init)].compactMap { $0 }.joined(separator: " • "))
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Text(book.title).font(.title3.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+                        .font(.ui(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(book.title).font(.ui(.title3, .medium)).lineLimit(2).multilineTextAlignment(.leading)
                     if !book.narrators.isEmpty {
                         Text("Narrated by \(book.narrators.joined(separator: ", "))")
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.ui(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     HStack {
                         playPill
                         Spacer()
                         if model.downloads.state(for: model.key(book.id)) == .downloaded {
                             Image(systemName: "arrow.down.circle.fill")
-                                .font(.title).foregroundStyle(.white, .green)
+                                .font(.ui(.title)).foregroundStyle(.white, .green)
                         }
                     }
                     .padding(.top, 2)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .font(.ui(.footnote, .semibold)).foregroundStyle(.tertiary)
                     .padding(.top, 36)
             }
             .padding(.horizontal, 20)
@@ -87,7 +87,7 @@ struct HomeListRow: View {
                 if started {
                     ProgressView(value: fraction).frame(width: 70).tint(.accentColor)
                 }
-                Text(TimeFormat.duration(remaining ?? 0)).font(.headline).monospacedDigit()
+                Text(TimeFormat.duration(remaining ?? 0)).font(.ui(.headline)).monospacedDigit()
             }
             .foregroundStyle(Color.accentColor)
             .padding(.horizontal, 16).padding(.vertical, 10)

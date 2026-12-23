@@ -9,8 +9,8 @@ struct AlbumTile: View {
             CoverView(url: model.imageURL(album.thumb, size: 400), title: album.title)
                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(album.parentTitle ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(album.title).font(.ui(.subheadline, .semibold)).lineLimit(1)
+                Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .contentShape(Rectangle())
@@ -25,7 +25,7 @@ struct AlbumShelf: View {
         if !albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text(title)
-                    .font(.system(.title2, design: .serif).weight(.bold))
+                    .font(.display(.title2, .bold))
                     .padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16) {
@@ -90,7 +90,7 @@ struct TrackRow: View {
         HStack(spacing: 12) {
             if let number {
                 Text("\(number)")
-                    .font(.subheadline.monospacedDigit())
+                    .font(.ui(.subheadline).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(width: 26)
             }
@@ -102,17 +102,17 @@ struct TrackRow: View {
                 Text(track.title)
                     .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
                     .lineLimit(1)
-                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(track.artist).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if model.music.isFavourite(track.id, base: track.rating) {
-                Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink)
+                Image(systemName: "heart.fill").font(.ui(.caption)).foregroundStyle(.pink)
             }
             if model.downloads.localURL(forTrack: track.id) != nil {
-                Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "arrow.down.circle.fill").font(.ui(.caption)).foregroundStyle(.secondary)
             }
             Text(TimeFormat.clock(track.duration))
-                .font(.subheadline.monospacedDigit())
+                .font(.ui(.subheadline).monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
@@ -227,7 +227,7 @@ struct MusicDownloadButton: View {
                     Image(systemName: "arrow.down")
                 }
             }
-            .font(.title3)
+            .font(.ui(.title3))
             .frame(width: 30, height: 30)
         }
         .buttonStyle(.glass)

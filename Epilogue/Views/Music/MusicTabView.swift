@@ -48,7 +48,7 @@ struct MusicSetupView: View {
                     } label: {
                         HStack {
                             Label(section.title, systemImage: "music.note.house.fill")
-                                .font(.headline)
+                                .font(.ui(.headline))
                             Spacer()
                             Image(systemName: chosen.contains(section.key) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(chosen.contains(section.key) ? Color.accentColor : .secondary)

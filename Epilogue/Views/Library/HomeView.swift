@@ -109,7 +109,7 @@ struct ModePill: View {
         } label: {
             HStack(spacing: 8) {
                 Circle().fill(statusColor).frame(width: 9, height: 9)
-                Text(mode == .audiobooks ? "Audiobooks" : "Music").font(.subheadline.weight(.semibold))
+                Text(mode == .audiobooks ? "Audiobooks" : "Music").font(.ui(.subheadline, .semibold))
             }
             .padding(.horizontal, 4)
         }
@@ -137,9 +137,9 @@ struct HomeShelf: View {
             NavigationLink(value: Route.homeList(section)) {
                 HStack {
                     Text(section.title)
-                        .font(.system(.title2, design: .serif).weight(.bold))
+                        .font(.display(.title2, .bold))
                     Spacer()
-                    Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.ui(.subheadline, .semibold)).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 20)
                 .contentShape(Rectangle())
@@ -156,7 +156,7 @@ struct HomeShelf: View {
                                     .overlay(alignment: .topTrailing) { badge(book) }
                                     .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
                                 Text(caption(book))
-                                    .font(.subheadline)
+                                    .font(.ui(.subheadline))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .frame(width: 150, alignment: .leading)
@@ -179,11 +179,11 @@ struct HomeShelf: View {
             ProgressRing(fraction: model.progressFraction(book)).padding(8)
         case .finished:
             Image(systemName: "checkmark.circle.fill")
-                .font(.title3).foregroundStyle(.white, .green).padding(6)
+                .font(.ui(.title3)).foregroundStyle(.white, .green).padding(6)
         default:
             if model.downloads.state(for: model.key(book.id)) == .downloaded {
                 Image(systemName: "arrow.down.circle.fill")
-                    .font(.title3).foregroundStyle(.white, .green).padding(6)
+                    .font(.ui(.title3)).foregroundStyle(.white, .green).padding(6)
             }
         }
     }
@@ -261,17 +261,17 @@ struct StatsTiles: View {
                     }
                 } label: {
                     Text(range == 1 ? "Today" : "\(range) Days")
-                        .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 6)
+                        .font(.ui(.subheadline)).padding(.horizontal, 14).padding(.vertical, 6)
                         .glassEffect(.regular, in: Capsule())
                 }
             }) {
                 HStack(spacing: 14) {
-                    Image(systemName: "clock.fill").font(.title).frame(width: 44)
+                    Image(systemName: "clock.fill").font(.ui(.title)).frame(width: 44)
                     VStack(alignment: .leading) {
-                        Text(TimeFormat.duration(total)).font(.system(.largeTitle, design: .serif).weight(.bold))
+                        Text(TimeFormat.duration(total)).font(.display(.largeTitle, .bold))
                         if range > 1 {
                             Text("\(TimeFormat.duration(total / Double(range))) a day")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                                .font(.ui(.subheadline)).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -281,8 +281,8 @@ struct StatsTiles: View {
             card(title: "Listening Streak", accessory: { EmptyView() }) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 14) {
-                        Image(systemName: "calendar").font(.title).frame(width: 44)
-                        Text(streak == 1 ? "1 day" : "\(streak) days").font(.system(.largeTitle, design: .serif).weight(.bold))
+                        Image(systemName: "calendar").font(.ui(.title)).frame(width: 44)
+                        Text(streak == 1 ? "1 day" : "\(streak) days").font(.display(.largeTitle, .bold))
                     }
                     weekDots
                 }
@@ -291,8 +291,8 @@ struct StatsTiles: View {
             let finished = model.books.filter { model.isFinished($0) }.count
             card(title: "Books Finished", accessory: { EmptyView() }) {
                 HStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill").font(.title).frame(width: 44)
-                    Text("\(finished)").font(.system(.largeTitle, design: .serif).weight(.bold))
+                    Image(systemName: "checkmark.circle.fill").font(.ui(.title)).frame(width: 44)
+                    Text("\(finished)").font(.display(.largeTitle, .bold))
                 }
             }
         }
@@ -307,7 +307,7 @@ struct StatsTiles: View {
                 let active = (totals[StatsStore.dayKey(date)] ?? 0) >= 60
                 let letter = String(calendar.veryShortWeekdaySymbols[calendar.component(.weekday, from: date) - 1])
                 Text(letter)
-                    .font(.caption2.weight(.bold))
+                    .font(.ui(.caption2, .bold))
                     .frame(width: 22, height: 22)
                     .foregroundStyle(active ? .white : .secondary)
                     .background(Circle().fill(active ? Color.green : Color.clear))
@@ -321,7 +321,7 @@ struct StatsTiles: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(title).font(.system(.title3, design: .serif).weight(.semibold)).foregroundStyle(.secondary)
+                Text(title).font(.display(.title3, .semibold)).foregroundStyle(.secondary)
                 accessory()
             }
             content()

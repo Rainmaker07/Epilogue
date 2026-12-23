@@ -24,7 +24,7 @@ struct MiniPlayerView: View {
                 Image(systemName: "headphones")
                 Text("Not Playing")
             }
-            .font(.subheadline)
+            .font(.ui(.subheadline))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
         }
@@ -36,9 +36,9 @@ struct MiniPlayerView: View {
                 .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 1) {
                 MarqueeText(book.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.display(.callout, .bold))
                 Text(chapter ?? book.author)
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -63,7 +63,7 @@ struct MiniPlayerView: View {
                 .buttonStyle(.plain)
             }
         }
-        .font(.title3)
+        .font(.ui(.title3))
         .padding(.horizontal, 14)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -121,14 +121,14 @@ struct PlayerView: View {
     private func topBar(_ book: Book) -> some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.headline).frame(width: 40, height: 40)
+                Image(systemName: "chevron.down").font(.ui(.headline)).frame(width: 40, height: 40)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             Spacer()
             VStack(spacing: 2) {
-                Text("PLAYING FROM").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
-                Text(model.libraryTitle ?? "Library").font(.caption.weight(.semibold)).lineLimit(1)
+                Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
+                Text(model.libraryTitle ?? "Library").font(.ui(.caption, .semibold)).lineLimit(1)
             }
             Spacer()
             Menu {
@@ -140,7 +140,7 @@ struct PlayerView: View {
                 Divider()
                 Button(role: .destructive) { player.stop() } label: { Label("Stop Playback", systemImage: "stop.fill") }
             } label: {
-                Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 40)
+                Image(systemName: "ellipsis").font(.ui(.headline)).frame(width: 40, height: 40)
                     .glassEffect(.regular.interactive(), in: Circle())
             }
         }
@@ -151,11 +151,11 @@ struct PlayerView: View {
     private func titles(_ book: Book) -> some View {
         VStack(spacing: 6) {
             Text(player.currentChapter?.title ?? book.title)
-                .font(.system(.title2, design: .serif).weight(.bold))
+                .font(.display(.title2, .bold))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
             Text("\(book.title) · \(book.author)")
-                .font(.subheadline)
+                .font(.ui(.subheadline))
                 .foregroundStyle(.white.opacity(0.7))
                 .lineLimit(1)
         }
@@ -164,7 +164,7 @@ struct PlayerView: View {
 
     private var transport: some View {
         HStack {
-            Button { player.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.title2) }
+            Button { player.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.ui(.title2)) }
             Spacer()
             Button { player.skipBackward() } label: {
                 Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))").font(.system(size: 30))
@@ -189,7 +189,7 @@ struct PlayerView: View {
                 Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))").font(.system(size: 30))
             }
             Spacer()
-            Button { player.nextChapter() } label: { Image(systemName: "forward.end.fill").font(.title2) }
+            Button { player.nextChapter() } label: { Image(systemName: "forward.end.fill").font(.ui(.title2)) }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
@@ -215,7 +215,7 @@ struct PlayerView: View {
                 .glassEffect(.regular.interactive(), in: Capsule())
             }
         }
-        .font(.headline)
+        .font(.ui(.headline))
     }
 
     private var speedMenu: some View {
@@ -233,7 +233,7 @@ struct PlayerView: View {
             }
         } label: {
             Text(TimeFormat.speed(player.rate))
-                .font(.headline.monospacedDigit())
+                .font(.ui(.headline).monospacedDigit())
                 .frame(minWidth: 48, minHeight: 44)
                 .padding(.horizontal, 4)
                 .glassEffect(.regular.interactive(), in: Capsule())
@@ -255,7 +255,7 @@ struct PlayerView: View {
                 if let remaining = player.sleepRemaining {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         Text(TimeFormat.clock(player.sleepRemaining ?? remaining))
-                            .font(.caption.monospacedDigit())
+                            .font(.ui(.caption).monospacedDigit())
                     }
                 }
             }
@@ -321,11 +321,11 @@ private struct PlayerScrubber: View {
                 Spacer()
                 Text("-" + TimeFormat.clock(chapterDuration - elapsed))
             }
-            .font(.caption.monospacedDigit())
+            .font(.ui(.caption).monospacedDigit())
             .foregroundStyle(.white.opacity(0.7))
 
             Text("\(TimeFormat.duration(player.remainingAtRate)) left in book")
-                .font(.caption2)
+                .font(.ui(.caption2))
                 .foregroundStyle(.white.opacity(0.55))
         }
     }
@@ -410,7 +410,7 @@ struct ChaptersAndBookmarksView: View {
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 20)
                         Text(TimeFormat.clock(chapter.duration))
-                            .font(.subheadline.monospacedDigit())
+                            .font(.ui(.subheadline).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     .foregroundStyle(chapter.id == player.currentChapter?.id ? Color.accentColor : Color.primary)
@@ -435,14 +435,14 @@ struct ChaptersAndBookmarksView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(TimeFormat.clock(bookmark.position)).font(.headline.monospacedDigit())
+                            Text(TimeFormat.clock(bookmark.position)).font(.ui(.headline).monospacedDigit())
                             if let chapter = bookmark.chapterTitle {
-                                Text(chapter).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                Text(chapter).font(.ui(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
-                        if let note = bookmark.note.nonEmpty { Text(note).font(.subheadline) }
+                        if let note = bookmark.note.nonEmpty { Text(note).font(.ui(.subheadline)) }
                         Text(bookmark.createdAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption)
+                            .font(.ui(.caption))
                             .foregroundStyle(.tertiary)
                     }
                 }

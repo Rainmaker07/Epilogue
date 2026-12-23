@@ -35,6 +35,12 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Appearance") {
+                    NavigationLink { TypefaceSettingsView() } label: {
+                        LabeledContent("Font", value: TypefaceSetting.shared.choice.name)
+                    }
+                }
+
                 Section {
                     NavigationLink("Metadata") { MetadataSettingsView() }
                 }

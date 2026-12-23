@@ -77,7 +77,7 @@ struct LibraryView: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                     chips
                     Text(books.count == 1 ? "1 book" : "\(books.count) books")
-                        .font(.system(.headline, design: .serif))
+                        .font(.display(.headline, .semibold))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -88,7 +88,7 @@ struct LibraryView: View {
                     } else if sort.groupsByLetter {
                         ForEach(letterGroups, id: \.letter) { group in
                             Text(group.letter)
-                                .font(.system(.title2, design: .serif).weight(.semibold))
+                                .font(.display(.title2, .semibold))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 20)
                                 .padding(.top, 22)
@@ -161,7 +161,7 @@ struct LibraryView: View {
 
     private func chipLabel(_ title: String, icon: String, selected: Bool) -> some View {
         Label(title, systemImage: icon)
-            .font(.subheadline.weight(.medium))
+            .font(.ui(.subheadline, .medium))
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .foregroundStyle(selected ? Color.white : Color.primary)
@@ -196,7 +196,7 @@ struct LibraryView: View {
     private func letterIndex(_ letters: [String], proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 2) {
             ForEach(letters, id: \.self) { letter in
-                Text(letter).font(.caption.weight(.bold)).foregroundStyle(Color.accentColor)
+                Text(letter).font(.ui(.caption, .bold)).foregroundStyle(Color.accentColor)
             }
         }
         .padding(.trailing, 4)

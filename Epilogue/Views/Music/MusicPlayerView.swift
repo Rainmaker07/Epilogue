@@ -13,8 +13,8 @@ struct MusicMiniPlayer: View {
                 CoverView(url: model.imageURL(track.thumb, size: 120), title: "", cornerRadius: 6)
                     .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 1) {
-                    MarqueeText(track.title).font(.subheadline.weight(.semibold))
-                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    MarqueeText(track.title).font(.display(.callout, .bold))
+                    Text(track.artist).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button { music.togglePlayPause() } label: {
@@ -28,7 +28,7 @@ struct MusicMiniPlayer: View {
                         .buttonStyle(.plain)
                 }
             }
-            .font(.title3)
+            .font(.ui(.title3))
             .padding(.horizontal, 14)
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
@@ -75,12 +75,12 @@ struct MusicPlayerView: View {
             Spacer(minLength: 20)
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(track.title).font(.system(.title2, design: .serif).weight(.bold)).lineLimit(2)
-                    Text(track.artist).font(.title3).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    Text(track.title).font(.display(.title2, .bold)).lineLimit(2)
+                    Text(track.artist).font(.ui(.title3)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 }
                 Spacer()
                 HeartButton(id: track.id, rating: track.rating)
-                    .font(.title2)
+                    .font(.ui(.title2))
                     .foregroundStyle(.white)
             }
             MusicScrubber(track: track).padding(.top, 14)
@@ -95,14 +95,14 @@ struct MusicPlayerView: View {
     private func topBar(_ track: MusicTrack) -> some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.headline).frame(width: 40, height: 40)
+                Image(systemName: "chevron.down").font(.ui(.headline)).frame(width: 40, height: 40)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             Spacer()
             VStack(spacing: 2) {
-                Text("PLAYING FROM").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
-                Text(track.album.nonEmpty ?? "Library").font(.caption.weight(.semibold)).lineLimit(1)
+                Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
+                Text(track.album.nonEmpty ?? "Library").font(.ui(.caption, .semibold)).lineLimit(1)
             }
             Spacer()
             Menu {
@@ -111,7 +111,7 @@ struct MusicPlayerView: View {
                 Divider()
                 Button(role: .destructive) { music.stop() } label: { Label("Stop Playback", systemImage: "stop.fill") }
             } label: {
-                Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 40)
+                Image(systemName: "ellipsis").font(.ui(.headline)).frame(width: 40, height: 40)
                     .glassEffect(.regular.interactive(), in: Circle())
             }
         }
@@ -121,11 +121,11 @@ struct MusicPlayerView: View {
     private var transport: some View {
         HStack {
             Button { music.toggleShuffle() } label: {
-                Image(systemName: "shuffle").font(.title3)
+                Image(systemName: "shuffle").font(.ui(.title3))
                     .foregroundStyle(music.shuffle ? Color.accentColor : .white.opacity(0.7))
             }
             Spacer()
-            Button { music.previous() } label: { Image(systemName: "backward.fill").font(.title) }
+            Button { music.previous() } label: { Image(systemName: "backward.fill").font(.ui(.title)) }
             Spacer()
             Button { music.togglePlayPause() } label: {
                 ZStack {
@@ -142,10 +142,10 @@ struct MusicPlayerView: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             Spacer()
-            Button { music.next() } label: { Image(systemName: "forward.fill").font(.title) }
+            Button { music.next() } label: { Image(systemName: "forward.fill").font(.ui(.title)) }
             Spacer()
             Button { music.cycleRepeat() } label: {
-                Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat").font(.title3)
+                Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat").font(.ui(.title3))
                     .foregroundStyle(music.repeatMode == .off ? .white.opacity(0.7) : Color.accentColor)
             }
         }
@@ -171,7 +171,7 @@ struct MusicPlayerView: View {
                 .glassEffect(.regular.interactive(), in: Capsule())
             }
         }
-        .font(.headline)
+        .font(.ui(.headline))
     }
 }
 
@@ -210,7 +210,7 @@ private struct MusicScrubber: View {
                 Spacer()
                 Text("-" + TimeFormat.clock(total - fraction * total))
             }
-            .font(.caption.monospacedDigit())
+            .font(.ui(.caption).monospacedDigit())
             .foregroundStyle(.white.opacity(0.7))
         }
     }
@@ -245,7 +245,7 @@ struct QueueView: View {
                         Text("Up Next")
                         Spacer()
                         if !music.upNext.isEmpty {
-                            Button("Clear") { music.clearUpNext() }.font(.footnote)
+                            Button("Clear") { music.clearUpNext() }.font(.ui(.footnote))
                         }
                     }
                 }
@@ -267,7 +267,7 @@ struct QueueView: View {
             .overlay {
                 if music.upNext.isEmpty && music.current != nil {
                     Text("Nothing queued. Use “Play Next” or “Add to Queue” on any song.")
-                        .font(.footnote)
+                        .font(.ui(.footnote))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding()
@@ -293,7 +293,7 @@ struct LyricsView: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { offset, line in
                                     Text(line.text.isEmpty ? " " : line.text)
-                                        .font(.system(.title3, design: .serif).weight(lyrics.isSynced && offset == active ? .bold : .regular))
+                                        .font(.display(.title3, lyrics.isSynced && offset == active ? .bold : .regular))
                                         .foregroundStyle(!lyrics.isSynced || offset == active ? Color.primary : Color.secondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .id(offset)

@@ -19,9 +19,13 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 ### tvOS backlog (iOS has it, tvOS does not yet)
 - Small "now playing" button: long titles scroll instead of being cut off (iOS `MarqueeText` in `Components.swift`; `TVMainView` still truncates).
 - Long chapter, part and bookmark names wrap onto more lines instead of being cut off (iOS `BookDetailView`; `TVBookDetail.row` still uses one line).
+- Font choice: Literata by default, with Source Serif, Lora, Fraunces and Figtree in Settings (iOS `Typeface.swift`, files in `Resources/Fonts`; tvOS still uses `design: .serif`).
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
+
+## Fonts on iOS
+Use `.font(.display(.title2, .bold))` for titles and large numbers and `.font(.ui(.subheadline))` for other text, never `.font(.subheadline)` or `design: .serif`, so the font setting reaches every screen.
 
 ## Builds and git
 - CI builds only when the head commit message has `[run]` (compile check) or `[testflight]` (compile + upload iOS and tvOS to TestFlight), or on manual dispatch.
