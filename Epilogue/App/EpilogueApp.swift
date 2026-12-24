@@ -48,7 +48,13 @@ final class AppContext {
             merge: { [weak music] data in MainActor.assumeIsolated { music?.mergeQueue(data) } }
         )
         music.onQueueChange = { [weak model] in model?.cloud.queueDidChange() }
-        _ = NetworkMonitor.shared
+        player.reconnect = { [weak model] in await model?.recoverConnection() }
+        model.onServerChange = { [weak player, weak music] server in
+            player?.adopt(server)
+            music?.serverMoved()
+        }
+        // Leaving home or coming back: find the server's best address before the buffered audio runs out.
+        NetworkMonitor.shared.onRouteChange = { [weak model] in Task { await model?.reconnectIfNeeded() } }
         // Also when the watch launches the app in the background, so before any screen exists.
         watch.ensureReady = { [weak self] in await self?.ensureReady() ?? false }
         watch.start()

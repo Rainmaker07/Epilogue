@@ -14,15 +14,22 @@ final class NetworkMonitor {
     /// Readable from any thread or actor.
     nonisolated static var isOnlineNow: Bool { flag.withLock { $0 } }
 
+    /// Called when the device moves to another network (Wi-Fi to cellular, home to elsewhere) and is online there.
+    @ObservationIgnored var onRouteChange: (() -> Void)?
+    @ObservationIgnored private var route: String?
     @ObservationIgnored private let monitor = NWPathMonitor()
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             NetworkMonitor.flag.withLock { $0 = online }
+            let route = online ? path.availableInterfaces.first?.name ?? "" : "offline"
             Task { @MainActor in
-                guard let self, self.isOnline != online else { return }
-                self.isOnline = online
+                guard let self else { return }
+                if self.isOnline != online { self.isOnline = online }
+                let moved = self.route != nil && self.route != route
+                self.route = route
+                if moved, online { self.onRouteChange?() }
             }
         }
         monitor.start(queue: DispatchQueue(label: "epilogue.network"))

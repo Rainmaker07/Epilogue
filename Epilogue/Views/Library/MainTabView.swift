@@ -70,7 +70,7 @@ struct BookTile: View {
 
     @ViewBuilder private var badges: some View {
         HStack(spacing: 4) {
-            if model.downloads.state(for: model.key(book.id)) == .downloaded {
+            if model.downloads.isDownloaded(model.key(book.id)) {
                 Image(systemName: "arrow.down.circle.fill")
             }
             if model.isFinished(book) {

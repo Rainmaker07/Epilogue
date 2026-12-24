@@ -18,6 +18,11 @@ final class WatchModel: NSObject {
     private(set) var isConnected = false
     @ObservationIgnored private var requestedCovers: Set<String> = []
     @ObservationIgnored private var newestCommand = 0
+    /// What the phone last said, to go back to when a tap doesn't reach it.
+    @ObservationIgnored private var confirmed: WatchState
+    /// Tapped before the connection was set up; sent as soon as it is.
+    @ObservationIgnored private var waiting: (command: WatchCommand, done: (@MainActor () -> Void)?)?
+    @ObservationIgnored private var faceBook: WatchBook?
 
     override init() {
         var saved = UserDefaults.standard.data(forKey: "state").flatMap { WatchCoder.decode(WatchState.self, $0) } ?? WatchState()
@@ -25,6 +30,7 @@ final class WatchModel: NSObject {
         saved.now?.isAdvancing = false
         saved.now?.isPlaying = false
         state = saved
+        confirmed = saved
         super.init()
         WCSession.default.delegate = self
         WCSession.default.activate()
@@ -66,7 +72,11 @@ final class WatchModel: NSObject {
 
     func send(_ command: WatchCommand, done: (@MainActor () -> Void)? = nil) {
         let session = WCSession.default
-        guard session.activationState == .activated else { return }      // refresh() follows once it is
+        guard session.activationState == .activated else {
+            if case .refresh = command { return }       // follows by itself
+            waiting = (command, done)
+            return
+        }
         guard let data = WatchCoder.encode(command) else { return }
         newestCommand += 1
         let number = newestCommand
@@ -92,6 +102,7 @@ final class WatchModel: NSObject {
         guard number == newestCommand else { return }
         startingID = nil
         isConnected = false
+        state = confirmed
         if case .refresh = command { return }       // the home screen says so quietly
         problem = "Your iPhone isn't reachable. Keep it nearby with Bluetooth on."
         refresh()
@@ -99,11 +110,16 @@ final class WatchModel: NSObject {
 
     private func apply(_ new: WatchState) {
         state = new
+        confirmed = new
         if let data = WatchCoder.encode(new) { UserDefaults.standard.set(data, forKey: "state") }
-        if let book = new.recents.first {
-            WatchFace.save(book)
-            if let path = book.cover, let data = try? Data(contentsOf: Self.file(path)) { WatchFace.saveCover(data, path: path) }
-        }
+        if let book = new.recents.first, book != faceBook { showOnFace(book) }
+    }
+
+    private func showOnFace(_ book: WatchBook) {
+        faceBook = book
+        WatchFace.save(book)
+        guard let path = book.cover else { return }
+        if let data = try? Data(contentsOf: Self.file(path)) { WatchFace.saveCover(data, path: path) } else { loadCover(path) }
     }
 
     // MARK: Covers
@@ -116,7 +132,7 @@ final class WatchModel: NSObject {
     }
 
     private func shareWithFace(_ data: Data, _ path: String) {
-        if path == state.recents.first?.cover { WatchFace.saveCover(data, path: path) }
+        if path == faceBook?.cover { WatchFace.saveCover(data, path: path) }
     }
 
     func loadCover(_ path: String?) {
@@ -153,7 +169,17 @@ extension WatchModel: WCSessionDelegate {
                 last.now?.isAdvancing = false
                 self.apply(last)
             }
-            self.refresh()
+            if let next = self.waiting {
+                self.waiting = nil
+                if WCSession.default.activationState == .activated {
+                    self.send(next.command, done: next.done)
+                } else {
+                    self.startingID = nil
+                    self.problem = "Your iPhone isn't reachable. Keep it nearby with Bluetooth on."
+                }
+            } else {
+                self.refresh()
+            }
         }
     }
 
@@ -175,7 +201,7 @@ extension WatchModel: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveUserInfo info: [String: Any] = [:]) {
         guard let data = info["book"] as? Data else { return }
         Task { @MainActor in
-            if let book = WatchCoder.decode(WatchBook.self, data) { WatchFace.save(book) }
+            if let book = WatchCoder.decode(WatchBook.self, data) { self.showOnFace(book) }
         }
     }
 }

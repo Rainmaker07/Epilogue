@@ -1,6 +1,7 @@
 import AVFoundation
 import UniformTypeIdentifiers
 import ObjectiveC
+import os
 
 /// Feeds AVPlayer with a Plex file through URLSession, the same connection the rest of the app uses.
 /// (AVPlayer's own networking can fail to reach a server that the app itself reaches fine.)
@@ -15,8 +16,14 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
     private struct Pending {
         let loading: AVAssetResourceLoadingRequest
         let infoOnly: Bool
+        /// First byte asked for.
+        let start: Int64
+        /// How many times in a row this request was picked up again after the connection dropped.
+        var attempt: Int
     }
 
+    /// True once the server has answered. Before that a failure is reported at once, so the player can look for another address.
+    private var hasDelivered = false
     private var pending: [Int: Pending] = [:]
     private var requestTask: [ObjectIdentifier: URLSessionDataTask] = [:]
 
@@ -83,6 +90,34 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
         return UTType(filenameExtension: ext)?.identifier ?? "public.audio"
     }
 
+    // MARK: The server moving to another address
+
+    private static let moves = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
+    private static func text(_ base: URL) -> String {
+        var text = base.absoluteString
+        while text.hasSuffix("/") { text.removeLast() }
+        return text
+    }
+
+    /// The same server now answers somewhere else (left home, or came back): streams that are open carry on there.
+    static func serverMoved(from old: URL, to new: URL) {
+        let from = text(old), to = text(new)
+        guard from != to else { return }
+        moves.withLock { map in
+            for (key, value) in map where value == from { map[key] = to }
+            map[from] = to
+            map[to] = nil
+        }
+    }
+
+    private var currentURL: URL {
+        let address = realURL.absoluteString
+        let found = Self.moves.withLock { map in map.first { address.hasPrefix($0.key + "/") } }
+        guard let found else { return realURL }
+        return URL(string: found.value + address.dropFirst(found.key.count)) ?? realURL
+    }
+
     // MARK: AVAssetResourceLoaderDelegate
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
@@ -99,23 +134,25 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
         }
     }
 
-    private func start(_ loading: AVAssetResourceLoadingRequest) {
-        var request = URLRequest(url: realURL, timeoutInterval: 30)
+    private func start(_ loading: AVAssetResourceLoadingRequest, attempt: Int = 0) {
+        var request = URLRequest(url: currentURL, timeoutInterval: attempt == 0 ? 30 : 8)
         for (key, value) in PlexHTTP.mediaHeaders { request.setValue(value, forHTTPHeaderField: key) }
         var infoOnly = true
+        var start: Int64 = 0
         if let data = loading.dataRequest, data.requestedLength > 0 {
             infoOnly = false
-            let start = data.requestedOffset
+            // After a dropped connection: carry on where the data stopped.
+            start = attempt == 0 ? data.requestedOffset : data.currentOffset
             if data.requestsAllDataToEndOfResource {
                 request.setValue("bytes=\(start)-", forHTTPHeaderField: "Range")
             } else {
-                request.setValue("bytes=\(start)-\(start + Int64(data.requestedLength) - 1)", forHTTPHeaderField: "Range")
+                request.setValue("bytes=\(start)-\(data.requestedOffset + Int64(data.requestedLength) - 1)", forHTTPHeaderField: "Range")
             }
         } else {
             request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
         }
         let task = session.dataTask(with: request)
-        pending[task.taskIdentifier] = Pending(loading: loading, infoOnly: infoOnly)
+        pending[task.taskIdentifier] = Pending(loading: loading, infoOnly: infoOnly, start: start, attempt: attempt)
         requestTask[ObjectIdentifier(loading)] = task
         task.resume()
     }
@@ -156,7 +193,7 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
             return
         }
         // The whole file instead of the part that was asked for: playing it from here would give the wrong audio.
-        if !entry.infoOnly, http.statusCode == 200, let offset = entry.loading.dataRequest?.requestedOffset, offset > 0 {
+        if !entry.infoOnly, http.statusCode == 200, entry.start > 0 {
             finish(dataTask, entry, error: PlexError.invalidResponse)
             completionHandler(.cancel)
             return
@@ -180,13 +217,36 @@ final class PlexStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecke
     }
 
     fileprivate func received(_ data: Data, for dataTask: URLSessionDataTask) {
+        hasDelivered = true
+        pending[dataTask.taskIdentifier]?.attempt = 0
         pending[dataTask.taskIdentifier]?.loading.dataRequest?.respond(with: data)
     }
 
     fileprivate func completed(_ task: URLSessionTask, error: Error?) {
         guard let entry = pending[task.taskIdentifier], let dataTask = task as? URLSessionDataTask else { return }
         if let error = error as NSError?, error.code == NSURLErrorCancelled { return }
+        if let error = error as NSError?, resume(dataTask, entry, after: error) { return }
         finish(dataTask, entry, error: error)
+    }
+
+    private static let dropped: Set<Int> = [
+        NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet, NSURLErrorCannotConnectToHost,
+        NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorTimedOut, NSURLErrorDataNotAllowed,
+    ]
+
+    /// A connection that drops halfway is picked up again where it stopped, while the player lives off what it has buffered.
+    private func resume(_ task: URLSessionDataTask, _ entry: Pending, after error: NSError) -> Bool {
+        guard hasDelivered, entry.attempt < 4, error.domain == NSURLErrorDomain, Self.dropped.contains(error.code) else { return false }
+        if let data = entry.loading.dataRequest, !entry.infoOnly, !data.requestsAllDataToEndOfResource,
+           data.currentOffset >= data.requestedOffset + Int64(data.requestedLength) { return false }
+        pending[task.taskIdentifier] = nil
+        requestTask[ObjectIdentifier(entry.loading)] = nil
+        let loading = entry.loading, attempt = entry.attempt + 1
+        queue.asyncAfter(deadline: .now() + .seconds(1 << entry.attempt)) { [weak self] in      // 1, 2, 4, 8 seconds
+            guard let self, !loading.isCancelled, !loading.isFinished else { return }
+            self.start(loading, attempt: attempt)
+        }
+        return true
     }
 
     private func finish(_ task: URLSessionDataTask, _ entry: Pending, error: Error?) {

@@ -53,7 +53,7 @@ struct HomeListRow: View {
                     HStack {
                         playPill
                         Spacer()
-                        if model.downloads.state(for: model.key(book.id)) == .downloaded {
+                        if model.downloads.isDownloaded(model.key(book.id)) {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.ui(.title)).foregroundStyle(.white, .green)
                         }

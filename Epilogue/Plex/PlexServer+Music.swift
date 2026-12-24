@@ -7,30 +7,6 @@ extension PlexServer {
         "server://\(machineIdentifier)/\(libraryIdentifier)/library/metadata/\(ids.joined(separator: ","))"
     }
 
-    /// Fetches every item of a type in pages, so very large libraries don't time out.
-    func allItems(section: String, type: MetadataType, pageSize: Int = 1000) async throws -> [PlexMetadata] {
-        var all: [PlexMetadata] = []
-        var start = 0
-        while true {
-            let container: PlexContainer<PlexMetadataList> = try await get(
-                "/library/sections/\(section)/all",
-                [("type", "\(type.rawValue)"), ("X-Plex-Container-Start", "\(start)"), ("X-Plex-Container-Size", "\(pageSize)")]
-            )
-            let page = container.mediaContainer.metadata
-            all += page
-            start += page.count
-            let total = container.mediaContainer.totalSize ?? all.count
-            if page.isEmpty || start >= total { break }
-        }
-        return all
-    }
-
-    /// Every track of an artist.
-    func allLeaves(_ id: String) async throws -> [PlexMetadata] {
-        let container: PlexContainer<PlexMetadataList> = try await get("/library/metadata/\(id)/allLeaves")
-        return container.mediaContainer.metadata
-    }
-
     func search(_ query: String, section: String?) async throws -> [PlexHub] {
         var parameters = [("query", query), ("limit", "20")]
         if let section { parameters.append(("sectionId", section)) }
@@ -48,16 +24,6 @@ extension PlexServer {
     }
 
     // MARK: Playlists
-
-    func audioPlaylists() async throws -> [PlexMetadata] {
-        let container: PlexContainer<PlexMetadataList> = try await get("/playlists", [("playlistType", "audio")])
-        return container.mediaContainer.metadata
-    }
-
-    func playlistItems(_ id: String) async throws -> [PlexMetadata] {
-        let container: PlexContainer<PlexMetadataList> = try await get("/playlists/\(id)/items")
-        return container.mediaContainer.metadata
-    }
 
     @discardableResult
     func createPlaylist(title: String, trackIDs: [String]) async throws -> PlexMetadata? {
@@ -218,11 +184,6 @@ extension PlexServer {
 
     func cachedAllLeaves(_ id: String, preferCache: Bool = false) async throws -> [PlexMetadata] {
         try await cachedList("/library/metadata/\(id)/allLeaves", suffix: "leaves-\(id)", preferCache: preferCache)
-    }
-
-    /// A single item saved from a library list, for opening offline.
-    func cachedLibraryName(section: String, type: MetadataType) -> String {
-        cacheName("\(section)-type\(type.rawValue)")
     }
 
     // MARK: Download quality

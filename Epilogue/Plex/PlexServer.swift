@@ -96,13 +96,6 @@ struct PlexServer: Hashable, Codable, Sendable {
         return container.mediaContainer.directories
     }
 
-    func items(section: String, type: MetadataType) async throws -> [PlexMetadata] {
-        let container: PlexContainer<PlexMetadataList> = try await get(
-            "/library/sections/\(section)/all", [("type", "\(type.rawValue)")]
-        )
-        return container.mediaContainer.metadata
-    }
-
     func metadata(_ id: String, includeChapters: Bool = false) async throws -> PlexMetadata? {
         var query: [(String, String)] = []
         if includeChapters { query.append(("includeChapters", "1")) }

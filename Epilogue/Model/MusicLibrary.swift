@@ -338,12 +338,13 @@ final class MusicLibrary {
     }
 
     func setFavourite(_ id: String, _ favourite: Bool) async {
+        let before = ratings[id]
         ratings[id] = favourite ? 10 : 0
         guard let server else { return }
         do {
             try await server.rate(id, rating: favourite ? 10 : nil)
         } catch {
-            ratings[id] = nil
+            ratings[id] = before
             errorMessage = error.localizedDescription
         }
     }

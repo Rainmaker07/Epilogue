@@ -219,7 +219,7 @@ struct AuthorAvatar: View {
         Circle()
             .fill(LinearGradient(colors: [.accentColor.opacity(0.7), .accentColor.opacity(0.35)], startPoint: .top, endPoint: .bottom))
             .overlay {
-                if let image {
+                if let image = image ?? url.flatMap({ ImagePipeline.shared.inMemory($0) }) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Text(initials)
@@ -230,7 +230,7 @@ struct AuthorAvatar: View {
             .frame(width: size, height: size)
             .clipShape(Circle())
             .task(id: url) {
-                guard let url else { return }
+                guard let url else { image = nil; return }
                 let loaded = await ImagePipeline.shared.image(for: url)
                 if !Task.isCancelled { image = loaded }
             }

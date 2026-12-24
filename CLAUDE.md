@@ -20,6 +20,8 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 - Small "now playing" button: long titles scroll instead of being cut off (iOS `MarqueeText` in `Components.swift`; `TVMainView` still truncates).
 - Long chapter, part and bookmark names wrap onto more lines instead of being cut off (iOS `BookDetailView`; `TVBookDetail.row` still uses one line).
 - Font choice: Literata by default, with Source Serif, Lora, Fraunces and Figtree in Settings (iOS `Typeface.swift`, files in `Resources/Fonts`; tvOS still uses `design: .serif`).
+- When the server's address changes, open streams move along and the player looks the server up again before giving up (iOS `AppModel.recoverConnection`, `PlayerEngine.adopt`, `PlexStreamLoader.serverMoved`; `TVPlayer.itemFailed` retries the old address, `TVModel.reconnect` doesn't tell the player).
+- A favourite that couldn't be saved goes back to what it was (`TVPlayer.toggleFavourite` clears it instead), and playlists stay on screen when they can't be fetched (`TVModel.loadPlaylists` empties them).
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.

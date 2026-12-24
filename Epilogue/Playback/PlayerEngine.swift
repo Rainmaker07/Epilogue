@@ -6,10 +6,12 @@ import UIKit
 struct PlayableTrack: Hashable {
     let id: String
     let title: String
-    let url: URL
+    var url: URL
     let mimeType: String?
     let duration: TimeInterval
     let start: TimeInterval
+    /// Where the file is on the server, whatever address that has.
+    var partKey: String?
     var end: TimeInterval { start + duration }
 }
 
@@ -43,6 +45,8 @@ final class PlayerEngine {
     @ObservationIgnored var onActivate: (() -> Void)?
     /// Shows a playback problem to the user.
     @ObservationIgnored var onError: ((String) -> Void)?
+    /// Waits for the network and looks up the server's current address.
+    @ObservationIgnored var reconnect: (() async -> Void)?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     // Recovery after a stream fails.
     @ObservationIgnored private var skipMimeHint = false
@@ -143,9 +147,10 @@ final class PlayerEngine {
     func start(_ book: Book, model: AppModel, from startOverride: TimeInterval? = nil) async {
         startRequest += 1
         let request = startRequest
-        if self.book?.id == book.id, startOverride == nil {
+        if self.book?.id == book.id {
             isLoading = false
-            if !isPlaying { play() }
+            // Already open: jumping to a chapter or bookmark needs no new lookup, and keeps the sleep timer.
+            if let startOverride { seek(to: startOverride, play: true) } else if !isPlaying { play() }
             return
         }
         guard let server = model.server else { return }
@@ -188,7 +193,8 @@ final class PlayerEngine {
                 url: localFile(track.ratingKey) ?? server.streamURL(partKey: part.key),
                 mimeType: Self.mimeType(container: part.container ?? track.media.first?.container, file: part.file),
                 duration: track.seconds,
-                start: offset
+                start: offset,
+                partKey: part.key
             ))
             offset += track.seconds
         }
@@ -230,6 +236,18 @@ final class PlayerEngine {
         }
     }
 
+    /// The same server now has another address (left home, or came back): use it for everything still to come.
+    func adopt(_ newServer: PlexServer) {
+        guard let server, server.machineIdentifier == newServer.machineIdentifier, server != newServer else { return }
+        self.server = newServer
+        tracks = tracks.map { track in
+            guard !track.url.isFileURL, let key = track.partKey else { return track }
+            var moved = track
+            moved.url = newServer.streamURL(partKey: key)
+            return moved
+        }
+    }
+
     /// Plain-language reason a stream failed (never includes the access token).
     nonisolated static func describe(_ item: AVPlayerItem) -> String {
         var parts: [String] = []
@@ -256,7 +274,15 @@ final class PlayerEngine {
         // A connection that drops mid-book just needs reopening at the current spot.
         if failureCount <= 2 {
             if !itemStarted { skipMimeHint.toggle() }
-            loadItem(at: index, localTime: max(0, position - tracks[index].start), autoplay: wantsPlay)
+            let isLocal = tracks[index].url.isFileURL
+            let token = generation
+            Task {
+                // The server may have another address by now.
+                if !isLocal { await self.reconnect?() }
+                // Something else was opened, or this was reopened by hand in the meantime.
+                guard token == self.generation, self.player.currentItem === item, self.tracks.indices.contains(index) else { return }
+                self.loadItem(at: index, localTime: max(0, self.position - self.tracks[index].start), autoplay: self.wantsPlay)
+            }
             return
         }
         needsReload = true
@@ -509,7 +535,8 @@ final class PlayerEngine {
         atEnd = false
         position = clamped
         if index != currentTrackIndex || player.currentItem == nil || needsReload || player.currentItem?.status == .failed {
-            loadItem(at: index, localTime: local, autoplay: playAfter)
+            // A book that is still opening counts as playing.
+            loadItem(at: index, localTime: local, autoplay: shouldPlay ?? (isPlaying || wantsPlay))
         } else {
             let token = beginSeek()
             player.seek(

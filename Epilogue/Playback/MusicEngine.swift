@@ -39,6 +39,8 @@ final class MusicEngine {
     private final class WeakItem { weak var item: AVPlayerItem?; init(_ item: AVPlayerItem) { self.item = item } }
     @ObservationIgnored private var statusObservers: [(item: WeakItem, token: NSKeyValueObservation)] = []
     @ObservationIgnored private var retriedTrackID: String?
+    /// The song whose stream broke off, while the connection is being looked up again.
+    @ObservationIgnored private weak var recoveringItem: AVPlayerItem?
     @ObservationIgnored private var failuresInARow = 0
     /// Seconds played since the song was last opened; a while without trouble means the connection is fine again.
     @ObservationIgnored private var playedSinceLoad: TimeInterval = 0
@@ -69,6 +71,7 @@ final class MusicEngine {
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        tickTimer?.tolerance = 0.1
     }
 
     // MARK: - Derived state
@@ -253,6 +256,9 @@ final class MusicEngine {
 
     /// Re-prepares the next song after a playback setting (such as crossfade) changes.
     func settingsChanged() { prepareNext() }
+
+    /// The server has another address: the song waiting to play next was still pointed at the old one.
+    func serverMoved() { if nextItem != nil { prepareNext() } }
 
     func toggleShuffle() { setShuffle(!shuffle, reorder: true) }
 
@@ -477,16 +483,21 @@ final class MusicEngine {
     }
 
     private func itemDidFail(_ item: AVPlayerItem, detail: String? = nil) {
-        guard item === currentItem else { return }
+        guard item === currentItem, item !== recoveringItem else { return }
         let wasPlaying = isPlaying
         // A connection hiccup is common: try the same song once more before giving up.
         if let track = current, retriedTrackID != track.id {
             retriedTrackID = track.id
-            let heard = listened, began = startedAt
-            listened = 0        // it's still the same listen, so don't scrobble it twice
-            load(at: index, autoplay: wasPlaying, startAt: position)
-            listened = heard
-            startedAt = began
+            recoveringItem = item
+            Task {
+                await self.model.recoverConnection()        // the server may have another address by now
+                guard item === self.currentItem else { return }
+                let heard = self.listened, began = self.startedAt
+                self.listened = 0       // it's still the same listen, so don't scrobble it twice
+                self.load(at: self.index, autoplay: self.isPlaying, startAt: self.position)
+                self.listened = heard
+                self.startedAt = began
+            }
             return
         }
         failuresInARow += 1
@@ -678,6 +689,14 @@ final class MusicEngine {
         lyrics = nil
         artwork = nil
         artworkThumb = nil
+        // The lock screen would otherwise keep showing the song from before.
+        guard isActive else { return }
+        if let track = current {
+            loadArtwork(for: track)
+            updateNowPlaying()
+        } else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
     }
 
     // MARK: - System integration

@@ -108,7 +108,7 @@ struct TrackRow: View {
             if model.music.isFavourite(track.id, base: track.rating) {
                 Image(systemName: "heart.fill").font(.ui(.caption)).foregroundStyle(.pink)
             }
-            if model.downloads.localURL(forTrack: track.id) != nil {
+            if model.downloads.isDownloaded(track: track.id) {
                 Image(systemName: "arrow.down.circle.fill").font(.ui(.caption)).foregroundStyle(.secondary)
             }
             Text(TimeFormat.clock(track.duration))

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WidgetKit
 
 /// Everything Epilogue knows about your account, server and library.
@@ -59,6 +60,9 @@ final class AppModel {
     @ObservationIgnored var onMarkBook: ((String) -> Void)?
     /// The account or server is being left: players have to stop.
     @ObservationIgnored var onLeaveServer: (() -> Void)?
+    /// The server was found at another address, or another one was chosen.
+    @ObservationIgnored var onServerChange: ((PlexServer) -> Void)?
+    @ObservationIgnored private var reconnecting: Task<Void, Never>?
     @ObservationIgnored private var accountToken: String?
     private let defaults = UserDefaults.standard
 
@@ -219,6 +223,28 @@ final class AppModel {
 
     /// Home vs. away: the best address for the server changes, so re-resolve it when the saved one is unreachable.
     func reconnectIfNeeded() async {
+        // Several parts of the app notice a dead address at the same moment: look it up once.
+        if let reconnecting { return await reconnecting.value }
+        let task = Task { await findServer() }
+        reconnecting = task
+        await task.value
+        reconnecting = nil
+    }
+
+    /// A stream broke off: waits a little for the network to return, then makes sure the server's address still works.
+    func recoverConnection() async {
+        // Without sound the system would put the app to sleep before it's done.
+        var background = UIBackgroundTaskIdentifier.invalid
+        background = UIApplication.shared.beginBackgroundTask {
+            UIApplication.shared.endBackgroundTask(background)
+            background = .invalid
+        }
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+        for _ in 0..<20 where !NetworkMonitor.isOnlineNow { try? await Task.sleep(for: .seconds(1)) }
+        await reconnectIfNeeded()
+    }
+
+    private func findServer() async {
         guard let current = server, let accountToken else { return }
         if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return }
         guard let resources = try? await PlexTV.servers(token: accountToken),
@@ -227,6 +253,8 @@ final class AppModel {
         var updated = current
         updated.baseURL = url
         updated.token = resource.accessToken ?? current.token
+        // Signed out, switched, or nothing new: leave things as they are.
+        guard updated != current, server?.machineIdentifier == current.machineIdentifier else { return }
         save(server: updated)
     }
 
@@ -236,12 +264,16 @@ final class AppModel {
     }
 
     private func save(server: PlexServer) {
+        if let old = self.server, old.machineIdentifier == server.machineIdentifier {
+            PlexStreamLoader.serverMoved(from: old.baseURL, to: server.baseURL)
+        }
         self.server = server
         music.server = server
         Keychain.set(server.token, for: "plex.serverToken")
         var stored = server
         stored.token = ""
         if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: "plex.server") }
+        onServerChange?(server)
     }
 
     private func savedServer() -> PlexServer? {
@@ -263,7 +295,12 @@ final class AppModel {
     /// Asks the Plex server whether it answers right now (drives the dot in the mode pill).
     func checkConnection() async {
         guard isOnline, let server else { serverConnection = .unreachable; return }
-        let reachable = await PlexServer.isReachable(server.baseURL, token: server.token, timeout: 4)
+        var reachable = await PlexServer.isReachable(server.baseURL, token: server.token, timeout: 4)
+        if !reachable, serverConnection != .unreachable {
+            await reconnectIfNeeded()
+            guard let found = self.server else { return }
+            reachable = await PlexServer.isReachable(found.baseURL, token: found.token, timeout: 4)
+        }
         serverConnection = reachable ? .connected : .unreachable
     }
 
@@ -457,7 +494,8 @@ final class AppModel {
     /// Plex audio playlists whose items are books from this library, in playlist order.
     func loadPlaylistGroups(preferCache: Bool = false) async {
         guard let server else { return }
-        let playlists = (try? await server.cachedPlaylists(preferCache: preferCache)) ?? []
+        // Couldn't be fetched: keep showing the ones already there.
+        guard let playlists = try? await server.cachedPlaylists(preferCache: preferCache) else { return }
         let ids = libraryIDs
         // Song playlists (often thousands of items) are remembered, so they aren't fetched again on every refresh.
         let skipKey = "plex.songPlaylists"
@@ -596,11 +634,7 @@ final class AppModel {
     }
 
     var downloadedBooks: [Book] {
-        books.filter { downloads.state(for: key($0.id)) == .downloaded }
-    }
-
-    var collections: [String] {
-        Array(Set(books.flatMap(\.collections))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        books.filter { downloads.isDownloaded(key($0.id)) }
     }
 
     var genres: [String] {
@@ -609,10 +643,6 @@ final class AppModel {
         let built = Array(Set(list.flatMap(\.genres))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         genreCache = built
         return built
-    }
-
-    var narrators: [String] {
-        Array(Set(books.flatMap(\.narrators))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     var recentlyAdded: [Book] {

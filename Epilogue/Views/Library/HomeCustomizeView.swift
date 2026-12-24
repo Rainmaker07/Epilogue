@@ -40,17 +40,6 @@ struct HomeCustomizeView: View {
 }
 
 /// Everything saved for offline listening, with storage used.
-struct DownloadsView: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            DownloadsList()
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
-}
-
 struct DownloadsList: View {
     @Environment(AppModel.self) private var model
 

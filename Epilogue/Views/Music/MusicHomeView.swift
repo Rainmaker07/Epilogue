@@ -35,7 +35,7 @@ struct MusicHomeView: View {
                     }
                 }
                 AlbumShelf(title: "Favourite Albums", albums: music.favouriteAlbums)
-                AlbumShelf(title: "Downloaded", albums: music.albums.filter { model.downloads.state(for: music.albumKey($0.ratingKey)) == .downloaded })
+                AlbumShelf(title: "Downloaded", albums: music.albums.filter { model.downloads.isDownloaded(music.albumKey($0.ratingKey)) })
             }
             .padding(.vertical, 12)
         }
@@ -275,6 +275,7 @@ struct MusicSearchView: View {
     @Binding var query: String
     @State private var hubs: [PlexHub] = []
     @State private var usingLocal = false
+    @State private var searching = false
 
     /// Offline (or if the server search fails) search runs over the saved library.
     private func localItems(_ type: String) -> [PlexMetadata] {
@@ -282,14 +283,14 @@ struct MusicSearchView: View {
         guard text.count >= 2 else { return [] }
         func hit(_ item: PlexMetadata) -> Bool {
             [item.title, item.parentTitle, item.grandparentTitle, item.originalTitle]
-                .contains { $0?.localizedCaseInsensitiveContains(text) == true }
+                .contains { $0?.localizedStandardContains(text) == true }
         }
         let library = model.music
         switch type {
-        case "artist": return library.artists.filter { $0.title.localizedCaseInsensitiveContains(text) }.prefix(20).map { $0 }
+        case "artist": return library.artists.filter { $0.title.localizedStandardContains(text) }.prefix(20).map { $0 }
         case "album": return library.albums.filter(hit).prefix(20).map { $0 }
         case "track": return library.tracks.filter(hit).prefix(30).map { $0 }
-        case "playlist": return library.playlists.filter { $0.title.localizedCaseInsensitiveContains(text) }
+        case "playlist": return library.playlists.filter { $0.title.localizedStandardContains(text) }
         default: return []
         }
     }
@@ -356,14 +357,18 @@ struct MusicSearchView: View {
         .background(Color(.systemBackground))
         .task(id: query) {
             let text = query.trimmingCharacters(in: .whitespaces)
-            guard text.count >= 2 else { hubs = []; return }
+            guard text.count >= 2 else { hubs = []; searching = false; return }
+            searching = true
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, let server = model.server, model.isOnline else { return }
+            guard !Task.isCancelled else { return }        // more was typed: the next search takes over
+            defer { if !Task.isCancelled { searching = false } }
+            guard let server = model.server, model.isOnline else { return }
             var found: [PlexHub] = []
             var succeeded = false
             for id in model.music.sectionIDs {
                 if let part = try? await server.search(text, section: id) { found += part; succeeded = true }
             }
+            guard !Task.isCancelled else { return }
             if succeeded {
                 hubs = found
                 usingLocal = false
@@ -373,8 +378,8 @@ struct MusicSearchView: View {
             if model.music.tracks.isEmpty { await model.music.loadTracks() }
         }
         .overlay {
-            if query.count >= 2 && ["artist", "album", "track", "playlist"].allSatisfy({ items($0).isEmpty }) {
-                ContentUnavailableView.search(text: query)
+            if query.count >= 2, artists.isEmpty, albums.isEmpty, tracks.isEmpty, playlists.isEmpty {
+                if searching { ProgressView() } else { ContentUnavailableView.search(text: query) }
             }
         }
     }

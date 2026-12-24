@@ -68,6 +68,8 @@ struct LibraryView: View {
     @AppStorage("library.layout") private var layout: LibraryLayout = .list
     @State private var genre: String?
     @State private var showSettings = false
+    @State private var indexHeight: CGFloat = 0
+    @State private var indexLetter: String?
 
     var body: some View {
         let books = visibleBooks
@@ -199,15 +201,19 @@ struct LibraryView: View {
                 Text(letter).font(.ui(.caption, .bold)).foregroundStyle(Color.accentColor)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { indexHeight = $0 }
         .padding(.trailing, 4)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0).onChanged { value in
-                guard !letters.isEmpty else { return }
-                let step = 17.0
-                let index = min(max(Int(value.location.y / step), 0), letters.count - 1)
-                proxy.scrollTo("letter-\(letters[index])", anchor: .top)
+                guard !letters.isEmpty, indexHeight > 0 else { return }
+                let row = Int(value.location.y / indexHeight * CGFloat(letters.count))
+                let letter = letters[min(max(row, 0), letters.count - 1)]
+                guard letter != indexLetter else { return }
+                indexLetter = letter
+                proxy.scrollTo("letter-\(letter)", anchor: .top)
             }
+            .onEnded { _ in indexLetter = nil }
         )
     }
 
@@ -237,26 +243,27 @@ struct LibraryView: View {
     }
 
     private var visibleBooks: [Book] {
-        let filtered = model.books.filter { book in
+        // Progress is only read when the filter needs it: it changes all the time while a book plays.
+        let filtered = genre == nil && chip == .all ? model.books : model.books.filter { book in
             if let genre, !book.genres.contains(genre) { return false }
-            let fraction = model.progressFraction(book)
             switch chip {
             case .all: return true
-            case .unfinished: return fraction < 0.995
+            case .unfinished: return !model.isFinished(book)
             case .readingList: return model.home.isInReadingList(book.id)
-            case .downloaded: return model.downloads.state(for: model.key(book.id)) == .downloaded
-            case .finished: return fraction >= 0.995
+            case .downloaded: return model.downloads.isDownloaded(model.key(book.id))
+            case .finished: return model.isFinished(book)
             }
         }
         var sorted: [Book]
         switch sort {
         case .title:
-            sorted = filtered.sorted { $0.sortTitle.localizedStandardCompare($1.sortTitle) == .orderedAscending }
+            sorted = filtered       // the library is kept in this order
         case .author:
-            sorted = filtered.sorted {
-                let a = authorKey($0), b = authorKey($1)
-                return a == b ? AppModel.seriesOrder($0, $1) : a.localizedStandardCompare(b) == .orderedAscending
-            }
+            // Last names are worked out once per author, not again for every comparison.
+            let byAuthor = Dictionary(grouping: filtered, by: authorKey)
+            sorted = byAuthor.keys
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                .flatMap { (byAuthor[$0] ?? []).sorted(by: AppModel.seriesOrder) }
         case .added:
             sorted = filtered.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
         case .released:
@@ -280,26 +287,10 @@ struct FilteredBooksView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Group {
-            if case .genre("") = filter {
-                List(model.genres, id: \.self) { genre in
-                    NavigationLink(value: Route.genre(genre)) {
-                        HStack {
-                            Text(genre)
-                            Spacer()
-                            Text("\(model.books.filter { $0.genres.contains(genre) }.count)")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .navigationTitle("Genres")
-            } else {
-                ScrollView {
-                    BookGrid(books: books).padding(.vertical)
-                }
-                .navigationTitle(title)
-            }
+        ScrollView {
+            BookGrid(books: books).padding(.vertical)
         }
+        .navigationTitle(title)
     }
 
     private var books: [Book] {

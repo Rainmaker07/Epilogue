@@ -13,6 +13,12 @@ final class WatchBridge: NSObject {
     private var lastSent: WatchState?
     private var lastContextSent = Date.distantPast
     private var lastFaceKey = ""
+    private var quietTicks = 0
+    /// A music-only account never gets any books: only wait for them once.
+    private var waitedForLibrary = false
+    /// Chapters as the watch gets them, made once per book.
+    private var chapterSource: [Chapter] = []
+    private var chapterList: [WatchChapter] = []
 
     init(model: AppModel, player: PlayerEngine, music: MusicEngine) {
         self.model = model
@@ -72,9 +78,7 @@ final class WatchBridge: NSObject {
             now.rate = Double(player.rate)
             if several {
                 // Messages have a size limit; very long lists are cut far beyond what anyone scrolls on a watch.
-                now.chapters = player.chapters.prefix(400).map {
-                    WatchChapter(title: String($0.title.prefix(60)), start: $0.start, end: $0.end)
-                }
+                now.chapters = watchChapters(player.chapters)
                 now.chapterIndex = player.currentChapterIndex
             }
             now.sleepDeadline = player.sleepDeadline
@@ -86,20 +90,39 @@ final class WatchBridge: NSObject {
         return state
     }
 
+    private func watchChapters(_ chapters: [Chapter]) -> [WatchChapter] {
+        if chapters != chapterSource {
+            chapterSource = chapters
+            chapterList = chapters.prefix(400).map {
+                WatchChapter(title: String($0.title.prefix(60)), start: $0.start, end: $0.end)
+            }
+        }
+        return chapterList
+    }
+
     private func pushIfChanged() {
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
               model.phase != .launching else { return }
+        // With the watch app closed there's no hurry, so the phone does far less work.
+        if session.isReachable {
+            quietTicks = 0
+        } else {
+            quietTicks += 1
+            guard quietTicks % 15 == 1 else { return }
+        }
         let state = makeState()
         updateWatchFace(state, session: session)
         if let lastSent, state.isEquivalent(to: lastSent) { return }
         guard let data = WatchCoder.encode(state) else { return }
         if session.isReachable {
-            session.sendMessageData(data, replyHandler: nil, errorHandler: nil)
+            session.sendMessageData(data, replyHandler: nil) { [weak self] _ in
+                Task { @MainActor in self?.lastSent = nil }     // didn't arrive: send it again
+            }
         } else {
             // Nobody is looking: leave the latest state for the next time the watch app opens, without hurry.
             let sameItem = lastSent?.now?.id == state.now?.id && lastSent?.now?.isPlaying == state.now?.isPlaying
-            if sameItem, Date().timeIntervalSince(lastContextSent) < 60 { return }
+            if sameItem, Date().timeIntervalSince(lastContextSent) < 300 { return }
             lastContextSent = Date()
             try? session.updateApplicationContext(["state": data])
         }
@@ -128,7 +151,10 @@ final class WatchBridge: NSObject {
         defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
 
         var reply = WatchReply()
-        if model.phase == .launching || (model.phase == .ready && model.books.isEmpty) { _ = await ensureReady?() }
+        if model.phase == .launching || (model.phase == .ready && model.books.isEmpty && !waitedForLibrary) {
+            _ = await ensureReady?()
+            if model.phase == .ready { waitedForLibrary = true }
+        }
         if case .cover(let path) = command {
             reply.cover = await cover(path)
             return reply

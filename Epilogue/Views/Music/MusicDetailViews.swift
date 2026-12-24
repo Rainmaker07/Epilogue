@@ -158,7 +158,12 @@ struct ArtistDetailView: View {
 
     private func playAll(shuffled: Bool) async {
         guard let server = model.server, let leaves = try? await server.cachedAllLeaves(artistID) else { return }
-        let tracks = sortedTracks(leaves).map(MusicTrack.init)
+        // Album after album, in the order shown here; within an album by disc and number.
+        let albumIDs = model.music.albums(by: artistID).map(\.ratingKey)
+        let byAlbum = Dictionary(grouping: leaves, by: { $0.parentRatingKey ?? "" })
+        let others = byAlbum.keys.filter { !albumIDs.contains($0) }.sorted()
+        let ordered = (albumIDs + others).flatMap { sortedTracks(byAlbum[$0] ?? []) }
+        let tracks = ordered.map(MusicTrack.init)
         guard !tracks.isEmpty else { return }
         music.play(tracks, startAt: shuffled ? Int.random(in: 0..<tracks.count) : 0, shuffled: shuffled)
     }

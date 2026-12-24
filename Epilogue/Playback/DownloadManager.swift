@@ -20,7 +20,9 @@ final class DownloadManager {
         var quality: Int?
     }
 
-    private(set) var entries: [String: Entry]
+    private(set) var entries: [String: Entry] { didSet { indexTracks() } }
+    /// Track to file name for everything downloaded, so song lists don't search every download for each row.
+    @ObservationIgnored private var trackFiles: [String: String] = [:]
     private(set) var active: [String: Double] = [:]
     private(set) var failures: [String: String] = [:]
 
@@ -29,6 +31,12 @@ final class DownloadManager {
 
     init() {
         entries = AppFiles.load([String: Entry].self, from: "downloads.json") ?? [:]
+        indexTracks()
+    }
+
+    private func indexTracks() {
+        trackFiles = [:]
+        for entry in entries.values where entry.completed { trackFiles.merge(entry.files) { first, _ in first } }
     }
 
     nonisolated static var folder: URL {
@@ -54,8 +62,17 @@ final class DownloadManager {
         return .notDownloaded
     }
 
+    /// Cheaper than `state`, and screens that use it don't redraw with every bit of download progress.
+    func isDownloaded(_ key: String) -> Bool { entries[key]?.completed == true }
+
+    func isDownloaded(track id: String) -> Bool {
+        _ = entries     // keeps views following it
+        return trackFiles[id] != nil
+    }
+
     /// Finds a downloaded copy of a track in any downloaded album, playlist or book.
     func localURL(forTrack trackID: String) -> URL? {
+        guard trackFiles[trackID] != nil else { return nil }
         for entry in entries.values where entry.completed {
             if let name = entry.files[trackID] {
                 let url = Self.folder.appendingPathComponent(name)
@@ -163,6 +180,12 @@ final class DownloadManager {
 
     func removeAll() {
         for key in entries.keys { remove(key) }
+        // Files left behind by downloads that never finished.
+        guard active.isEmpty else { return }
+        failures = [:]
+        for file in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     private func removeFiles(_ entry: Entry) {

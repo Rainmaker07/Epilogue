@@ -74,6 +74,7 @@ struct ModePill: View {
     let mode: AppMode
     var onSettings: (() -> Void)?
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Green only while the Plex server answers; grey while checking; red when it can't be reached.
     private var statusColor: Color {
@@ -115,8 +116,9 @@ struct ModePill: View {
         }
         .accessibilityLabel("Switch mode")
         .accessibilityValue(statusText)
-        .task {
-            while !Task.isCancelled {
+        .task(id: scenePhase) {
+            // Not while the screen is off or another app is in front.
+            while !Task.isCancelled, scenePhase == .active {
                 await model.checkConnection()
                 try? await Task.sleep(for: .seconds(30))
             }
@@ -181,7 +183,7 @@ struct HomeShelf: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.ui(.title3)).foregroundStyle(.white, .green).padding(6)
         default:
-            if model.downloads.state(for: model.key(book.id)) == .downloaded {
+            if model.downloads.isDownloaded(model.key(book.id)) {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.ui(.title3)).foregroundStyle(.white, .green).padding(6)
             }
@@ -341,10 +343,12 @@ struct HomeSearchResults: View {
     var body: some View {
         let text = query.trimmingCharacters(in: .whitespaces)
         let books = model.books.filter { book in
-            [book.title, book.author, book.series ?? ""].contains { $0.localizedCaseInsensitiveContains(text) }
-                || book.narrators.contains { $0.localizedCaseInsensitiveContains(text) }
+            // "Standard" matching also finds Müller when you type muller.
+            [book.title, book.author, book.series ?? "", book.subtitle ?? ""].contains { $0.localizedStandardContains(text) }
+                || book.narrators.contains { $0.localizedStandardContains(text) }
+                || book.tags.contains { $0.localizedStandardContains(text) }
         }
-        let authors = model.authors.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        let authors = model.authors.filter { $0.name.localizedStandardContains(text) }
         List {
             if !authors.isEmpty {
                 Section("Authors") {
