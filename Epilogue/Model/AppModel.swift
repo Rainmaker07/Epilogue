@@ -12,6 +12,8 @@ final class AppModel {
 
     var phase: Phase = .launching
     var errorMessage: String?
+    /// The full-screen player is open (it then shows the errors).
+    var isPlayerOpen = false
 
     private(set) var user: PlexUser?
     private(set) var server: PlexServer?
@@ -49,8 +51,12 @@ final class AppModel {
     let lastfm = LastFMClient()
     let bookmarks = BookmarkStore()
     @ObservationIgnored let cloud: CloudSync
+    /// Progress on its way to Plex.
+    @ObservationIgnored let reports = PlexReports()
     let indexer = MetadataIndexer()
     let home = HomeLayoutStore()
+    /// A book to open the page of (tapped in the iPhone's search).
+    var requestedBookID: String?
     private(set) var playlistGroups: [SeriesGroup] = []
 
     @ObservationIgnored private var albums: [PlexMetadata] = []
@@ -67,10 +73,13 @@ final class AppModel {
     private let defaults = UserDefaults.standard
 
     init() {
-        cloud = CloudSync(overlays: overlays, progress: progress, bookmarks: bookmarks, stats: stats)
+        cloud = CloudSync(overlays: overlays, progress: progress, bookmarks: bookmarks, stats: stats, home: home)
         cloud.onRemoteChange = { [weak self] in self?.rebuildBooks() }
         music.onError = { [weak self] message in self?.errorMessage = message }
         indexer.onNarratorsChanged = { [weak self] in self?.rebuildBooks() }
+        reports.server = { [weak self] in self?.server }
+        downloads.server = { [weak self] in self?.server }
+        downloads.reconnect = { [weak self] in await self?.recoverConnection() }
     }
 
     // MARK: - Lifecycle
@@ -88,6 +97,8 @@ final class AppModel {
         }
         server = saved
         music.server = saved
+        home.adoptOldReadingList(key: key)
+        indexer.adoptOldNarrators(key: key)
         libraryIDs = storedLibraryIDs(defaults, idsKey: "plex.libraryIDs", legacyKey: "plex.libraryID")
         libraryTitles = defaults.stringArray(forKey: "plex.libraryTitles")
             ?? defaults.string(forKey: "plex.libraryTitle").map { [$0] } ?? []
@@ -99,6 +110,7 @@ final class AppModel {
         // Music can be a much bigger library: it loads alongside instead of holding up the audiobooks.
         Task { await music.loadCached() }
         if isOnline { await reconnectIfNeeded() }
+        Task { await downloads.resume() }
         if phase == .ready { await refresh() } else { await loadSections() }
     }
 
@@ -112,6 +124,8 @@ final class AppModel {
 
     func signOut() {
         leaveServer()
+        reports.clear()
+        LibrarySpotlight.clear()
         LibraryDiskCache.clear()
         Task { await ImagePipeline.shared.clear() }
         Keychain.set(nil, for: "plex.accountToken")
@@ -229,6 +243,7 @@ final class AppModel {
         reconnecting = task
         await task.value
         reconnecting = nil
+        Task { await reports.deliver() }
     }
 
     /// A stream broke off: waits a little for the network to return, then makes sure the server's address still works.
@@ -434,7 +449,7 @@ final class AppModel {
 
     private func makeBook(_ item: PlexMetadata) -> Book {
         var book = Book(plex: item, overlay: overlays.overlay(for: key(item.ratingKey)))
-        book.embeddedNarrators = indexer.embeddedNarrators[item.ratingKey] ?? []
+        book.embeddedNarrators = indexer.embeddedNarrators[key(item.ratingKey)] ?? []
         if let id = book.authorID, let primary = authorRemap[id] { book.authorID = primary }
         return book
     }
@@ -443,6 +458,7 @@ final class AppModel {
         let built = albums.map(makeBook)
             .sorted { $0.sortTitle.localizedStandardCompare($1.sortTitle) == .orderedAscending }
         if built != books { books = built }
+        LibrarySpotlight.update(books)
     }
 
     func key(_ ratingKey: String) -> String {
@@ -456,6 +472,12 @@ final class AppModel {
     // MARK: - Queries
 
     func book(_ id: String) -> Book? { _ = books; return bookIndex[id] }
+    /// The book behind a key that includes the server, if it's from this one.
+    func book(key: String) -> Book? {
+        guard let server, key.hasPrefix(server.machineIdentifier + ":") else { return nil }
+        return book(String(key.dropFirst(server.machineIdentifier.count + 1)))
+    }
+
     func author(_ id: String) -> Author? { _ = authors; return authorIndex[id] }
     func books(byAuthor id: String) -> [Book] {
         books.filter { $0.authorID == id }.sorted(by: Self.seriesOrder)
@@ -517,7 +539,7 @@ final class AppModel {
             }
             // Playlists of songs from the music library don't match any book and are left out.
             if !ordered.isEmpty, matched * 2 >= items.count {
-                groups.append(SeriesGroup(name: playlist.title, books: ordered, isPlaylist: true))
+                groups.append(SeriesGroup(name: playlist.title, books: ordered, isPlaylist: true, playlistID: playlist.ratingKey))
             } else if ordered.isEmpty, !items.isEmpty, !books.isEmpty {
                 skipped.append(stamp)
             }
@@ -661,8 +683,31 @@ final class AppModel {
             .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
     }
 
+    /// The same for starting playback: a downloaded book doesn't wait for the server, only a moment for a newer position.
+    func tracksForPlayback(of book: Book) async throws -> [PlexMetadata] {
+        guard downloads.isDownloaded(key(book.id)),
+              let saved = try? await tracks(for: book, preferCache: true), !saved.isEmpty else { return try await tracks(for: book) }
+        // Plex doesn't know yet what was listened to here: it has nothing newer.
+        guard isOnline, reports.isDelivered(book: book.id) else { return saved }
+        let fresh = await withTaskGroup(of: [PlexMetadata]?.self) { group in
+            group.addTask { try? await self.tracks(for: book) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(2))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        return fresh ?? saved
+    }
+
     /// Where to resume: the newer of Plex's per-track progress and Epilogue's own record.
     func resumePosition(for book: Book, tracks: [PlexMetadata]) -> TimeInterval {
+        Self.resumePosition(tracks: tracks, record: progress.record(for: key(book.id)))
+    }
+
+    static func resumePosition(tracks: [PlexMetadata], record: ProgressRecord?) -> TimeInterval {
         var offsets: [TimeInterval] = []
         var total: TimeInterval = 0
         for track in tracks {
@@ -683,7 +728,7 @@ final class AppModel {
         }
 
         var position = plexPosition
-        if let record = progress.record(for: key(book.id)), record.updatedAt > plexDate {
+        if let record, record.updatedAt > plexDate {
             position = record.finished ? 0 : record.position
         }
         return position >= total - 5 ? 0 : position
@@ -692,19 +737,36 @@ final class AppModel {
     func setFinished(_ book: Book, finished: Bool) async {
         guard let server else { return }
         onMarkBook?(book.id)
-        do {
-            if finished {
-                try await server.scrobble(book.id)
-                let duration = progress.record(for: key(book.id))?.duration ?? book.duration ?? 0
-                progress.update(key(book.id), position: duration, duration: duration, finished: true)
-            } else {
-                try await server.unscrobble(book.id)
-                progress.remove(key(book.id))
-            }
-            await reloadBook(book.id)
-        } catch {
-            errorMessage = error.localizedDescription
+        // Goes in line behind the player's last position, or that would arrive later and undo it. Also works offline.
+        reports.add(PlexReport(
+            kind: finished ? .finished : .unfinished, machine: server.machineIdentifier, id: book.id, book: book.id
+        ))
+        if finished {
+            let duration = progress.record(for: key(book.id))?.duration ?? book.duration ?? 0
+            progress.update(key(book.id), position: duration, duration: duration, finished: true)
+        } else {
+            progress.remove(key(book.id))
         }
+        if finished { removeIfFinished(book) }
+        await reports.deliver()
+        await reloadBook(book.id)
+    }
+
+    // MARK: - Series and downloads by themselves (off unless turned on in Settings)
+
+    static let playNextKey = "series.playNext"
+    static let downloadNextKey = "downloads.nextInSeries"
+    static let removeFinishedKey = "downloads.removeFinished"
+
+    func removeIfFinished(_ book: Book) {
+        guard defaults.bool(forKey: Self.removeFinishedKey), downloads.isDownloaded(key(book.id)) else { return }
+        downloads.remove(key(book.id))
+    }
+
+    func downloadNext(after book: Book) {
+        guard defaults.bool(forKey: Self.downloadNextKey), let next = nextInSeries(after: book),
+              downloads.state(for: key(next.id)) == .notDownloaded else { return }
+        Task { await downloads.download(next, model: self) }
     }
 
     // MARK: - Editing

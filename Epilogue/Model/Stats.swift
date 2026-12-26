@@ -12,9 +12,16 @@ struct DayStat: Identifiable, Hashable {
 @MainActor @Observable
 final class StatsStore {
     struct Snapshot: Codable, Equatable {
+        /// Audiobooks. Until music got its own list, songs were counted here too.
         var days: [String: TimeInterval] = [:]
         var books: [String: TimeInterval] = [:]
+        var music: [String: TimeInterval]?
+
+        /// Music counted in `days` by older versions: part of the total, but not of any day in particular.
+        var mixedInMusic: TimeInterval { max(0, (books[StatsStore.musicKey] ?? 0) - (music ?? [:]).values.reduce(0, +)) }
     }
+
+    nonisolated static let musicKey = "music:listening"
 
     /// One stretch of listening to one book (stretches less than 10 minutes apart are joined).
     struct Session: Codable, Identifiable, Hashable {
@@ -26,11 +33,30 @@ final class StatsStore {
         var seconds: TimeInterval
     }
 
-    /// Per-book listening history, kept on this device.
+    /// Per-book listening history of this device.
     private(set) var sessions: [String: [Session]] = AppFiles.load([String: [Session]].self, from: "history.json") ?? [:]
 
+    /// The same from your other devices, by iCloud key.
+    private(set) var remoteSessions: [String: [String: [Session]]] = AppFiles.load([String: [String: [Session]]].self, from: "history-remote.json") ?? [:]
+
     func history(for bookKey: String) -> [Session] {
-        (sessions[bookKey] ?? []).sorted { $0.end > $1.end }
+        let others = remoteSessions.values.flatMap { $0[bookKey] ?? [] }
+        return ((sessions[bookKey] ?? []) + others).sorted { $0.end > $1.end }
+    }
+
+    static var historyKey: String { "history.\(deviceID)" }
+
+    /// What the other devices get: the last year, and not every session of a book listened to in tiny bits.
+    func recentSessions() -> [String: [Session]] {
+        let limit = Date().addingTimeInterval(-365 * 86_400)
+        return sessions.mapValues { Array($0.filter { $0.end > limit }.suffix(40)) }.filter { !$0.value.isEmpty }
+    }
+
+    func mergeRemoteHistory(key: String, data: Data) {
+        guard key != Self.historyKey, let list = try? JSONDecoder().decode([String: [Session]].self, from: data),
+              remoteSessions[key] != list else { return }
+        remoteSessions[key] = list
+        AppFiles.save(remoteSessions, to: "history-remote.json")
     }
 
     private func record(_ seconds: TimeInterval, bookKey: String, position: TimeInterval, since start: Date) {
@@ -39,7 +65,9 @@ final class StatsStore {
         var list = sessions[bookKey] ?? []
         if var last = list.last, now.timeIntervalSince(last.end) < 600 {
             last.end = now
-            last.to = position
+            // Jumping back doesn't undo what was heard: a session covers everything from its first to its last spot.
+            last.from = min(last.from, max(0, position - seconds))
+            last.to = max(last.to, position)
             last.seconds += seconds
             list[list.count - 1] = last
         } else {
@@ -68,7 +96,7 @@ final class StatsStore {
     init() {
         data = AppFiles.load(Snapshot.self, from: "stats.json") ?? Snapshot()
         remote = AppFiles.load([String: Snapshot].self, from: "stats-remote.json") ?? [:]
-        sessions["music:listening"] = nil
+        sessions[Self.musicKey] = nil
     }
 
     private static let dayCalendar: Calendar = {
@@ -104,7 +132,12 @@ final class StatsStore {
         let seconds = pendingSeconds
         pendingSeconds = 0
         record(seconds, bookKey: pendingKey, position: pendingPosition, since: pendingSince)
-        data.days[Self.dayKey(Date()), default: 0] += seconds
+        let day = Self.dayKey(Date())
+        if pendingKey == Self.musicKey {
+            data.music = (data.music ?? [:]).merging([day: seconds], uniquingKeysWith: +)
+        } else {
+            data.days[day, default: 0] += seconds
+        }
         data.books[pendingKey, default: 0] += seconds
         unsaved += seconds
     }
@@ -118,8 +151,6 @@ final class StatsStore {
         onChange?()
     }
 
-    func exportData() -> Data? { try? JSONEncoder().encode(data) }
-
     func mergeRemote(key: String, data newData: Data) {
         guard key != Self.syncKey, let snapshot = try? JSONDecoder().decode(Snapshot.self, from: newData),
               remote[key] != snapshot else { return }
@@ -129,26 +160,48 @@ final class StatsStore {
 
     // MARK: Totals across all devices
 
-    var dayTotals: [String: TimeInterval] {
-        var result = data.days
-        for snapshot in remote.values {
-            for (day, seconds) in snapshot.days { result[day, default: 0] += seconds }
-        }
-        return result
+    private var snapshots: [Snapshot] { [data] + remote.values }
+
+    private func totals(_ part: (Snapshot) -> [String: TimeInterval]) -> [String: TimeInterval] {
+        snapshots.reduce(into: [:]) { result, snapshot in result.merge(part(snapshot), uniquingKeysWith: +) }
+    }
+
+    /// Audiobook listening per day.
+    var dayTotals: [String: TimeInterval] { totals(\.days) }
+    var musicDayTotals: [String: TimeInterval] { totals { $0.music ?? [:] } }
+
+    func today(music: Bool = false) -> TimeInterval {
+        (music ? musicDayTotals : dayTotals)[Self.dayKey(Date())] ?? 0
     }
 
     var bookSeconds: [String: TimeInterval] {
-        var result = data.books
-        for snapshot in remote.values {
-            for (book, seconds) in snapshot.books { result[book, default: 0] += seconds }
-        }
-        return result
+        totals(\.books)
     }
 
-    var total: TimeInterval { dayTotals.values.reduce(0, +) }
+    var total: TimeInterval {
+        max(0, dayTotals.values.reduce(0, +) - snapshots.reduce(0) { $0 + $1.mixedInMusic })
+    }
 
-    func daily(_ count: Int) -> [DayStat] {
-        let totals = dayTotals
+    var musicTotal: TimeInterval { bookSeconds[Self.musicKey] ?? 0 }
+
+    /// Listening per month of a year (12 values).
+    func monthly(_ year: Int, music: Bool = false) -> [TimeInterval] {
+        var months = [TimeInterval](repeating: 0, count: 12)
+        for (day, seconds) in music ? musicDayTotals : dayTotals {
+            let parts = day.split(separator: "-").compactMap { Int($0) }
+            if parts.count == 3, parts[0] == year, (1...12).contains(parts[1]) { months[parts[1] - 1] += seconds }
+        }
+        return months
+    }
+
+    /// Years with any listening, newest first.
+    var years: [Int] {
+        let found = Set((Array(dayTotals.keys) + musicDayTotals.keys).compactMap { Int($0.prefix(4)) })
+        return found.sorted(by: >)
+    }
+
+    func daily(_ count: Int, music: Bool = false) -> [DayStat] {
+        let totals = music ? musicDayTotals : dayTotals
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         return (0..<count).reversed().compactMap { offset in

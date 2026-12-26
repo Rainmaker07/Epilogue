@@ -67,7 +67,7 @@ struct LibraryView: View {
     @AppStorage("library.chip") private var chip: LibraryChip = .all
     @AppStorage("library.layout") private var layout: LibraryLayout = .list
     @State private var genre: String?
-    @State private var showSettings = false
+    @State private var query = ""
     @State private var indexHeight: CGFloat = 0
     @State private var indexLetter: String?
 
@@ -115,18 +115,23 @@ struct LibraryView: View {
         .navigationTitle("Books")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { ModePill(mode: .audiobooks) }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("Settings")
-            }
             ToolbarItem(placement: .topBarTrailing) { sortMenu }
         }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search title, author, narrator")
         .refreshable { await model.refresh() }
         .overlay {
             if books.isEmpty {
-                ContentUnavailableView("No books", systemImage: "books.vertical",
-                                       description: Text("Nothing matches these filters."))
+                if model.books.isEmpty, model.isRefreshing {
+                    ProgressView("Loading your library…")
+                } else if model.books.isEmpty {
+                    ContentUnavailableView("No books", systemImage: "books.vertical",
+                                           description: Text("Add audiobooks to your Plex library, then pull to refresh."))
+                } else if let text = query.trimmingCharacters(in: .whitespaces).nonEmpty {
+                    ContentUnavailableView.search(text: text)
+                } else {
+                    ContentUnavailableView("No books", systemImage: "books.vertical",
+                                           description: Text("Nothing matches these filters."))
+                }
             }
         }
     }
@@ -141,6 +146,7 @@ struct LibraryView: View {
                         chipLabel(option.label, icon: option.icon, selected: chip == option)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(chip == option ? .isSelected : [])
                 }
                 Menu {
                     Button { genre = nil } label: {
@@ -204,6 +210,7 @@ struct LibraryView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { indexHeight = $0 }
         .padding(.trailing, 4)
         .contentShape(Rectangle())
+        .accessibilityHidden(true)      // VoiceOver has its own ways through a list
         .gesture(
             DragGesture(minimumDistance: 0).onChanged { value in
                 guard !letters.isEmpty, indexHeight > 0 else { return }
@@ -244,12 +251,14 @@ struct LibraryView: View {
 
     private var visibleBooks: [Book] {
         // Progress is only read when the filter needs it: it changes all the time while a book plays.
-        let filtered = genre == nil && chip == .all ? model.books : model.books.filter { book in
+        let text = query.trimmingCharacters(in: .whitespaces)
+        let filtered = genre == nil && chip == .all && text.isEmpty ? model.books : model.books.filter { book in
+            if !text.isEmpty, !book.matches(text) { return false }
             if let genre, !book.genres.contains(genre) { return false }
             switch chip {
             case .all: return true
             case .unfinished: return !model.isFinished(book)
-            case .readingList: return model.home.isInReadingList(book.id)
+            case .readingList: return model.home.isInReadingList(model.key(book.id))
             case .downloaded: return model.downloads.isDownloaded(model.key(book.id))
             case .finished: return model.isFinished(book)
             }

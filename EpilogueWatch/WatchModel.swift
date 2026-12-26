@@ -87,6 +87,24 @@ final class WatchModel: NSObject {
         }
     }
 
+    /// Asks the phone something and waits for its answer. Nil when it can't be reached, or takes too long.
+    func ask(_ command: WatchCommand, timeout: TimeInterval = 40) async -> WatchReply? {
+        guard WCSession.default.activationState == .activated, let data = WatchCoder.encode(command) else { return nil }
+        let (answers, answer) = AsyncStream.makeStream(of: WatchReply?.self)
+        WCSession.default.sendMessageData(data) { reply in
+            answer.yield(WatchCoder.decode(WatchReply.self, reply))
+        } errorHandler: { _ in
+            answer.yield(nil)
+        }
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(timeout))
+            answer.yield(nil)
+        }
+        defer { limit.cancel(); answer.finish() }
+        for await reply in answers { return reply }
+        return nil
+    }
+
     private func received(_ data: Data, number: Int, done: (@MainActor () -> Void)?) {
         isConnected = true
         guard let reply = WatchCoder.decode(WatchReply.self, data) else { return }

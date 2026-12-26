@@ -92,12 +92,24 @@ struct Author: Identifiable, Hashable {
     }
 }
 
+extension Book {
+    /// Whether a search finds this book.
+    func matches(_ text: String) -> Bool {
+        // "Standard" matching also finds Müller when you type muller.
+        [title, author, series ?? "", subtitle ?? ""].contains { $0.localizedStandardContains(text) }
+            || narrators.contains { $0.localizedStandardContains(text) }
+            || tags.contains { $0.localizedStandardContains(text) }
+    }
+}
+
 struct SeriesGroup: Identifiable, Hashable {
-    var id: String { isPlaylist ? "playlist:\(name)" : name }
+    var id: String { isPlaylist ? "playlist:\(playlistID)" : name }
     let name: String
     let books: [Book]
     /// True for a Plex playlist (as opposed to a series).
     var isPlaylist = false
+    /// Two playlists can have the same name, so they're told apart by this.
+    var playlistID = ""
 }
 
 enum Route: Hashable {

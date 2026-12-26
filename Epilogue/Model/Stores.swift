@@ -97,8 +97,6 @@ final class OverlayStore {
         onChange?()
     }
 
-    func exportData() -> Data? { try? JSONEncoder().encode(overlays) }
-
     /// Merges another device's overlays; the newer edit per book wins. Returns true if anything changed.
     func merge(_ data: Data) -> Bool {
         guard let remote = try? JSONDecoder().decode([String: BookOverlay].self, from: data) else { return false }
@@ -126,8 +124,8 @@ final class ProgressStore {
 
     func record(for key: String) -> ProgressRecord? { records[key] }
 
-    func update(_ key: String, position: TimeInterval, duration: TimeInterval, finished: Bool = false) {
-        records[key] = ProgressRecord(position: position, duration: duration, updatedAt: Date(), finished: finished)
+    func update(_ key: String, position: TimeInterval, duration: TimeInterval, finished: Bool = false, date: Date = Date()) {
+        records[key] = ProgressRecord(position: position, duration: duration, updatedAt: date, finished: finished)
         AppFiles.save(records, to: "progress.json")
         onChange?()
     }
@@ -139,8 +137,6 @@ final class ProgressStore {
         AppFiles.save(records, to: "progress.json")
         onChange?()
     }
-
-    func exportData() -> Data? { try? JSONEncoder().encode(records) }
 
     func merge(_ data: Data) -> Bool {
         guard let remote = try? JSONDecoder().decode([String: ProgressRecord].self, from: data) else { return false }

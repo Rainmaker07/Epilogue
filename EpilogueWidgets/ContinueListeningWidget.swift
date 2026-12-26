@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -73,6 +74,19 @@ struct ContinueWidgetView: View {
         }
     }
 
+    /// Plays without opening the app; anywhere else on the book opens it.
+    private func playButton(_ book: WidgetBook, size: CGFloat) -> some View {
+        Button(intent: PlayWidgetBookIntent(bookID: book.id)) {
+            Image(systemName: "play.fill")
+                .font(.system(size: size * 0.42, weight: .bold))
+                .foregroundStyle(Color(red: 0.20, green: 0.14, blue: 0.22))
+                .frame(width: size, height: size)
+                .background(.white, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play \(book.title)")
+    }
+
     private var empty: some View {
         VStack(spacing: 6) {
             Image(systemName: "headphones").font(.title2)
@@ -89,11 +103,11 @@ struct ContinueWidgetView: View {
                 HStack(alignment: .top) {
                     cover(book).frame(width: 56, height: 56)
                     Spacer()
-                    Image(systemName: "play.circle.fill").font(.title2)
+                    playButton(book, size: 34)
                 }
                 Spacer(minLength: 0)
                 Text(book.title)
-                    .font(.system(.footnote, design: .serif).weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .lineLimit(2)
                 ProgressView(value: book.fraction).tint(.white)
                 if let remaining = book.remaining {
@@ -120,6 +134,8 @@ struct ContinueWidgetView: View {
                             ProgressView(value: book.fraction).tint(.white)
                         }
                     }
+                    // On top of the link, not inside it, so each has its own tap.
+                    .overlay(alignment: .topTrailing) { playButton(book, size: 30).padding(5) }
                 }
             }
             .foregroundStyle(.white)

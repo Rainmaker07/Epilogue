@@ -41,7 +41,15 @@ struct LayoutEntry<ID: Codable & Hashable>: Codable, Hashable, Identifiable {
 final class HomeLayoutStore {
     var sections: [LayoutEntry<HomeSection>]
     var tiles: [LayoutEntry<StatTile>]
+    /// Book keys (server and book), in the order they were added.
     private(set) var readingList: [String]
+    /// When each book was put on or taken off the list, so two devices can be combined.
+    struct ReadingMark: Codable, Equatable {
+        var on: Bool
+        var date: Date
+    }
+    @ObservationIgnored private(set) var readingMarks: [String: ReadingMark]
+    @ObservationIgnored var onReadingListChange: (() -> Void)?
 
     @ObservationIgnored private let defaults = UserDefaults.standard
 
@@ -57,7 +65,37 @@ final class HomeLayoutStore {
         }
         sections = load("home.sections", HomeSection.self)
         tiles = load("home.tiles", StatTile.self)
-        readingList = UserDefaults.standard.stringArray(forKey: "home.readingList") ?? []
+        readingMarks = AppFiles.load([String: ReadingMark].self, from: "reading-list.json") ?? [:]
+        readingList = []
+        sortReadingList()
+    }
+
+    /// The list used to hold only book numbers; they now include the server, like everything else that syncs.
+    func adoptOldReadingList(key: (String) -> String) {
+        guard let old = defaults.stringArray(forKey: "home.readingList") else { return }
+        defaults.removeObject(forKey: "home.readingList")
+        for (index, id) in old.enumerated() where readingMarks[key(id)] == nil {
+            readingMarks[key(id)] = ReadingMark(on: true, date: Date(timeIntervalSince1970: TimeInterval(index)))
+        }
+        readingListChanged()
+    }
+
+    private func sortReadingList() {
+        let sorted = readingMarks.filter(\.value.on).sorted { ($0.value.date, $0.key) < ($1.value.date, $1.key) }.map(\.key)
+        if sorted != readingList { readingList = sorted }
+    }
+
+    private func readingListChanged() {
+        sortReadingList()
+        AppFiles.save(readingMarks, to: "reading-list.json")
+    }
+
+    func mergeReadingList(_ data: Data) {
+        guard let theirs = try? JSONDecoder().decode([String: ReadingMark].self, from: data) else { return }
+        let merged = readingMarks.merging(theirs) { $0.date >= $1.date ? $0 : $1 }
+        guard merged != readingMarks else { return }
+        readingMarks = merged
+        readingListChanged()
     }
 
     func save() {
@@ -73,11 +111,12 @@ final class HomeLayoutStore {
 
     // MARK: Reading list
 
-    func isInReadingList(_ id: String) -> Bool { readingList.contains(id) }
+    func isInReadingList(_ key: String) -> Bool { readingList.contains(key) }
 
-    func toggleReadingList(_ id: String) {
-        if let index = readingList.firstIndex(of: id) { readingList.remove(at: index) } else { readingList.append(id) }
-        defaults.set(readingList, forKey: "home.readingList")
+    func toggleReadingList(_ key: String) {
+        readingMarks[key] = ReadingMark(on: !isInReadingList(key), date: Date())
+        readingListChanged()
+        onReadingListChange?()
     }
 }
 
@@ -88,7 +127,7 @@ extension AppModel {
     }
 
     var readingListBooks: [Book] {
-        home.readingList.compactMap { book($0) }.filter { !isFinished($0) }
+        home.readingList.compactMap { book(key: $0) }.filter { !isFinished($0) }
     }
 
     /// The next unplayed book of each series you've been reading.
@@ -102,6 +141,13 @@ extension AppModel {
             found.append((next, lastPlayed(list[lastFinished]) ?? .distantPast))
         }
         return found.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// The next unfinished book of the series this one belongs to.
+    func nextInSeries(after book: Book) -> Book? {
+        guard let name = book.series, let list = series(named: name)?.books,
+              let index = list.firstIndex(where: { $0.id == book.id }) else { return nil }
+        return list[(index + 1)...].first { !isFinished($0) }
     }
 
     func books(for section: HomeSection) -> [Book] {

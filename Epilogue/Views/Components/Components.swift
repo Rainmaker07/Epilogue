@@ -375,6 +375,7 @@ struct TokenEditor: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                             }
+                            .accessibilityLabel("Remove \(token)")
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)
                         }
@@ -429,7 +430,7 @@ struct RouteDestination: View {
         case .genre(let name): FilteredBooksView(title: name, filter: .genre(name))
         case .narrator(let name): FilteredBooksView(title: name, filter: .narrator(name))
         case .homeList(let section): HomeListView(section: section)
-        case .bookPlaylist(let name): SeriesDetailView(name: name, playlist: true)
+        case .bookPlaylist(let id): SeriesDetailView(name: id, playlist: true)
         }
     }
 }

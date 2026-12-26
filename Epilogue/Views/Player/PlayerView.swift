@@ -43,12 +43,17 @@ struct MiniPlayerView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens the player")
+            .accessibilityAction { open(book) }
             // The narrow pill keeps only play, so the title has room, unless the setting says otherwise.
             if showSkips {
                 Button { player.skipBackward() } label: {
                     Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))")
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Back \(Int(PlayerEngine.skipBackInterval)) seconds")
             }
             Button(action: toggle) {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
@@ -56,20 +61,24 @@ struct MiniPlayerView: View {
                     .frame(width: 28)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(playing ? "Pause" : "Play")
             if showSkips {
                 Button { player.skipForward() } label: {
                     Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))")
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Forward \(Int(PlayerEngine.skipForwardInterval)) seconds")
             }
         }
         .font(.ui(.title3))
         .padding(.horizontal, 14)
         .contentShape(Rectangle())
-        .onTapGesture {
-            if player.book == nil { Task { await player.start(book, model: model) } }
-            onOpen()
-        }
+        .onTapGesture { open(book) }
+    }
+
+    private func open(_ book: Book) {
+        if player.book == nil { Task { await player.start(book, model: model) } }
+        onOpen()
     }
 }
 
@@ -79,13 +88,14 @@ struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showChapters = false
     @State private var showEditor = false
-    @State private var bookmarkSaved = false
 
     var body: some View {
         ZStack {
             ArtworkBackdrop(url: model.imageURL(player.book?.thumb, size: 300), dim: 0.5)
             if let book = player.book {
                 content(book)
+            } else {
+                opening
             }
         }
         .environment(\.colorScheme, .dark)
@@ -94,37 +104,67 @@ struct PlayerView: View {
             if isEmpty { dismiss() }
         }
         .sheet(isPresented: $showChapters) { ChaptersAndBookmarksView() }
-        .sensoryFeedback(.success, trigger: bookmarkSaved)
+    }
+
+    /// While a book is being opened, so there is always a way out.
+    private var opening: some View {
+        VStack {
+            HStack {
+                closeButton
+                Spacer()
+            }
+            Spacer()
+            ProgressView("Opening your book…").tint(.white).font(.ui(.subheadline))
+            Spacer()
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 8)
+        .task {
+            // It couldn't be opened: once the explanation is closed, there's nothing to show here.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if player.book == nil, !player.isLoading, model.errorMessage == nil { dismiss(); return }
+            }
+        }
     }
 
     private func content(_ book: Book) -> some View {
         VStack(spacing: 0) {
             topBar(book)
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
             CoverView(url: model.imageURL(book.thumb, size: 1024), title: book.title, cornerRadius: 16)
                 .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
                 .scaleEffect(player.isPlaying ? 1 : 0.9)
                 .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
+                .frame(maxWidth: 520)
                 .padding(.horizontal, 30)
                 .onTapGesture { showChapters = true }
-            Spacer(minLength: 20)
-            titles(book)
-            PlayerScrubber().padding(.top, 18)
-            transport.padding(.top, 22)
-            Spacer(minLength: 20)
-            bottomBar
+                .accessibilityHidden(true)      // the Chapters button does the same
+            Spacer(minLength: 14)
+            PlayerTitles(book: book)
+            JumpBackPill().padding(.top, 10)
+            PlayerScrubber().padding(.top, 6)
+            PlayerTransport().padding(.top, 18)
+            Spacer(minLength: 16)
+            PlayerButtons { showChapters = true }
         }
+        .frame(maxWidth: 640)
         .padding(.horizontal, 22)
         .padding(.bottom, 8)
     }
 
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "chevron.down").font(.ui(.headline)).frame(width: 40, height: 40)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Close player")
+    }
+
     private func topBar(_ book: Book) -> some View {
         HStack {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.ui(.headline)).frame(width: 40, height: 40)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
+            closeButton
             Spacer()
             VStack(spacing: 2) {
                 Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
@@ -133,7 +173,6 @@ struct PlayerView: View {
             Spacer()
             Menu {
                 Button { showEditor = true } label: { Label("Edit Book", systemImage: "pencil") }
-                Button { addBookmark() } label: { Label("Add Bookmark", systemImage: "bookmark") }
                 Button { Task { await model.setFinished(book, finished: true) } } label: {
                     Label("Mark as Finished", systemImage: "checkmark.circle")
                 }
@@ -143,16 +182,24 @@ struct PlayerView: View {
                 Image(systemName: "ellipsis").font(.ui(.headline)).frame(width: 40, height: 40)
                     .glassEffect(.regular.interactive(), in: Circle())
             }
+            .accessibilityLabel("More")
         }
         .padding(.top, 8)
         .sheet(isPresented: $showEditor) { BookEditorLoader(book: book) }
     }
+}
 
-    private func titles(_ book: Book) -> some View {
+// MARK: - Parts of the player (also used beside the pages on iPad)
+
+struct PlayerTitles: View {
+    let book: Book
+    @Environment(PlayerEngine.self) private var player
+
+    var body: some View {
         VStack(spacing: 6) {
             Text(player.currentChapter?.title ?? book.title)
                 .font(.display(.title2, .bold))
-                .lineLimit(2)
+                .lineLimit(3)
                 .multilineTextAlignment(.center)
             Text("\(book.title) · \(book.author)")
                 .font(.ui(.subheadline))
@@ -160,15 +207,53 @@ struct PlayerView: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private var transport: some View {
+/// "Back to 3:12:40": undoes a jump. Shows up after one and goes away by itself.
+struct JumpBackPill: View {
+    @Environment(PlayerEngine.self) private var player
+
+    var body: some View {
+        ZStack {
+            if let origin = player.jumpOrigin {
+                Button { player.undoJump() } label: {
+                    Label("Back to \(TimeFormat.clock(origin))", systemImage: "arrow.uturn.backward")
+                        .font(.ui(.subheadline, .semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        // Always the same height, so nothing moves under your finger.
+        .frame(height: 36)
+        .animation(.smooth(duration: 0.25), value: player.jumpOrigin == nil)
+    }
+}
+
+struct PlayerTransport: View {
+    var isSmall = false
+    @Environment(PlayerEngine.self) private var player
+    // Read here, so the numbers follow the settings.
+    @AppStorage("player.skipBack") private var skipBack: Double = 15
+    @AppStorage("player.skipForward") private var skipForward: Double = 30
+
+    var body: some View {
+        let side: CGFloat = isSmall ? 64 : 86
         HStack {
             Button { player.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.ui(.title2)) }
+                .accessibilityLabel("Previous chapter")
             Spacer()
             Button { player.skipBackward() } label: {
-                Image(systemName: "gobackward.\(Int(PlayerEngine.skipBackInterval))").font(.system(size: 30))
+                Image(systemName: "gobackward.\(Int(skipBack))").font(.system(size: isSmall ? 25 : 30))
             }
+            .accessibilityLabel("Back \(Int(skipBack)) seconds")
             Spacer()
             Button { player.togglePlayPause() } label: {
                 ZStack {
@@ -176,93 +261,128 @@ struct PlayerView: View {
                         ProgressView().tint(.white).controlSize(.large)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 38))
+                            .font(.system(size: isSmall ? 28 : 38))
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 86, height: 86)
+                .frame(width: side, height: side)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Spacer()
             Button { player.skipForward() } label: {
-                Image(systemName: "goforward.\(Int(PlayerEngine.skipForwardInterval))").font(.system(size: 30))
+                Image(systemName: "goforward.\(Int(skipForward))").font(.system(size: isSmall ? 25 : 30))
             }
+            .accessibilityLabel("Forward \(Int(skipForward)) seconds")
             Spacer()
             Button { player.nextChapter() } label: { Image(systemName: "forward.end.fill").font(.ui(.title2)) }
+                .accessibilityLabel("Next chapter")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
     }
+}
 
-    private var bottomBar: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                speedMenu
-                sleepMenu
-                AirPlayButton()
-                    .frame(width: 48, height: 44)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                Button { addBookmark() } label: {
-                    Image(systemName: "bookmark").frame(width: 48, height: 44)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                Button { showChapters = true } label: {
-                    Image(systemName: "list.bullet").frame(width: 48, height: 44)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Capsule())
-            }
-        }
-        .font(.ui(.headline))
-    }
+/// Speed, sleep timer, AirPlay, bookmark and chapters, each with its name underneath.
+struct PlayerButtons: View {
+    /// Nil leaves the Chapters button out (where the chapters are already on screen).
+    var onChapters: (() -> Void)?
+    @Environment(PlayerEngine.self) private var player
+    @Environment(AppModel.self) private var model
+    @State private var showSpeed = false
+    @State private var bookmarkSaved = false
+    @State private var showsSaved = false
 
-    private var speedMenu: some View {
-        Menu {
-            ForEach([0.75, 0.9, 1.0, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { value in
-                Button {
-                    player.setRate(Float(value))
-                } label: {
-                    if abs(Double(player.rate) - value) < 0.01 {
-                        Label(TimeFormat.speed(Float(value)), systemImage: "checkmark")
-                    } else {
-                        Text(TimeFormat.speed(Float(value)))
+    var body: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                labelled("Speed") {
+                    Button { showSpeed = true } label: {
+                        capsule { Text(TimeFormat.speed(player.rate)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7) }
+                    }
+                    .accessibilityLabel("Speed")
+                    .accessibilityValue(TimeFormat.speed(player.rate))
+                }
+                labelled("Timer") { sleepMenu }
+                labelled("AirPlay") {
+                    AirPlayButton()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .accessibilityLabel("AirPlay")
+                }
+                labelled(showsSaved ? "Saved" : "Bookmark") {
+                    Button(action: addBookmark) {
+                        capsule { Image(systemName: showsSaved ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace)) }
+                    }
+                    .accessibilityLabel("Add bookmark")
+                }
+                if let onChapters {
+                    labelled("Chapters") {
+                        Button(action: onChapters) { capsule { Image(systemName: "list.bullet") } }
+                            .accessibilityLabel("Chapters and bookmarks")
                     }
                 }
             }
-        } label: {
-            Text(TimeFormat.speed(player.rate))
-                .font(.ui(.headline).monospacedDigit())
-                .frame(minWidth: 48, minHeight: 44)
-                .padding(.horizontal, 4)
-                .glassEffect(.regular.interactive(), in: Capsule())
         }
+        .buttonStyle(.plain)
+        .font(.ui(.headline))
+        .sensoryFeedback(.success, trigger: bookmarkSaved)
+        .sheet(isPresented: $showSpeed) { SpeedSheet() }
+    }
+
+    private func labelled<Content: View>(_ name: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 6) {
+            content()
+            Text(name)
+                .font(.ui(.caption2))
+                .foregroundStyle(.white.opacity(0.7))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func capsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Capsule())
+            .glassEffect(.regular.interactive(), in: Capsule())
     }
 
     private var sleepMenu: some View {
         Menu {
             if player.sleepMode != nil {
                 Button(role: .destructive) { player.setSleepTimer(nil) } label: { Label("Turn Off Timer", systemImage: "moon.zzz") }
+                Button { player.addSleepTime(minutes: 15) } label: {
+                    Label(player.sleepDeadline == nil ? "One More Chapter" : "15 More Minutes", systemImage: "plus")
+                }
+                Divider()
             }
             Button { player.setSleepTimer(.endOfChapter) } label: { Label("End of Chapter", systemImage: "text.badge.checkmark") }
             ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { minutes in
                 Button("\(minutes) minutes") { player.setSleepTimer(.minutes(minutes)) }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: player.sleepMode == nil ? "moon" : "moon.fill")
+            capsule {
                 if let remaining = player.sleepRemaining {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         Text(TimeFormat.clock(player.sleepRemaining ?? remaining))
-                            .font(.ui(.caption).monospacedDigit())
+                            .font(.ui(.caption, .semibold).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
+                } else {
+                    Image(systemName: player.sleepMode == nil ? "moon" : "moon.fill")
                 }
             }
-            .frame(minWidth: 48, minHeight: 44)
-            .padding(.horizontal, 4)
-            .glassEffect(.regular.interactive(), in: Capsule())
         }
+        .accessibilityLabel("Sleep timer")
+        .accessibilityValue(player.sleepMode == nil ? "Off" : "On")
     }
 
     private func addBookmark() {
@@ -272,12 +392,92 @@ struct PlayerView: View {
             for: model.key(book.id)
         )
         bookmarkSaved.toggle()
+        showsSaved = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            showsSaved = false
+        }
+    }
+}
+
+/// Speed in small steps, for this book or for all of them.
+struct SpeedSheet: View {
+    @Environment(PlayerEngine.self) private var player
+    private let choices: [Float] = [1, 1.2, 1.5, 1.75, 2]
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("Speed").font(.display(.title3, .bold))
+            Text(String(format: "%.2f\u{00D7}", player.rate))
+                .font(.display(size: 52, .bold).monospacedDigit())
+                .contentTransition(.numericText())
+                .accessibilityLabel("Speed \(TimeFormat.speed(player.rate))")
+            HStack(spacing: 14) {
+                step("minus", -0.05, "Slower")
+                Slider(value: Binding(get: { Double(player.rate) }, set: { set(Float($0)) }), in: 0.5...3)
+                    .accessibilityLabel("Speed")
+                    .accessibilityValue(TimeFormat.speed(player.rate))
+                step("plus", 0.05, "Faster")
+            }
+            HStack(spacing: 8) {
+                ForEach(choices, id: \.self) { value in
+                    let selected = abs(player.rate - value) < 0.01
+                    Button { set(value) } label: {
+                        Text(TimeFormat.speed(value))
+                            .font(.ui(.subheadline, .semibold).monospacedDigit())
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(selected ? Color.accentColor : Color.secondary.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Only for this book", isOn: Binding(get: { player.hasOwnRate }, set: { player.setOwnRate($0) }))
+                    .font(.ui(.body))
+                Text(note)
+                    .font(.ui(.footnote))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 26)
+        .presentationDetents([.height(430)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var note: String {
+        let left = max(0, player.duration - player.position)
+        let others = player.hasOwnRate
+            ? "Other books keep playing at \(TimeFormat.speed(PlayerEngine.generalRate))."
+            : "Used for every book without a speed of its own."
+        guard left > 60, abs(player.rate - 1) > 0.01 else { return others }
+        return others + " \(TimeFormat.duration(left)) left becomes \(TimeFormat.duration(left / Double(player.rate)))."
+    }
+
+    private func set(_ value: Float) {
+        let rounded = min(3, max(0.5, (value * 20).rounded() / 20))
+        if abs(rounded - player.rate) > 0.001 { player.setRate(rounded) }
+    }
+
+    private func step(_ symbol: String, _ change: Float, _ name: String) -> some View {
+        Button { set(player.rate + change) } label: {
+            Image(systemName: symbol).font(.ui(.headline)).frame(width: 40, height: 40)
+                .background(Color.secondary.opacity(0.14), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .accessibilityLabel(name)
     }
 }
 
 /// Chapter-relative scrubber, like a real audiobook player. Its own view, so the half-second position updates
 /// redraw only this part and not the whole player (cover, menus and glass buttons).
-private struct PlayerScrubber: View {
+struct PlayerScrubber: View {
     @Environment(PlayerEngine.self) private var player
     @State private var scrubFraction: Double?
 
@@ -311,6 +511,16 @@ private struct PlayerScrubber: View {
                 .animation(.smooth(duration: 0.2), value: scrubFraction == nil)
             }
             .frame(height: 20)
+            .accessibilityElement()
+            .accessibilityLabel(player.chapters.count > 1 ? "Position in chapter" : "Position in book")
+            .accessibilityValue("\(TimeFormat.clock(elapsed)) of \(TimeFormat.clock(chapterDuration))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: player.skipForward()
+                case .decrement: player.skipBackward()
+                @unknown default: break
+                }
+            }
 
             HStack {
                 Text(TimeFormat.clock(elapsed))
@@ -323,6 +533,7 @@ private struct PlayerScrubber: View {
             }
             .font(.ui(.caption).monospacedDigit())
             .foregroundStyle(.white.opacity(0.7))
+            .accessibilityElement(children: .combine)
 
             Text("\(TimeFormat.duration(player.remainingAtRate)) left in book")
                 .font(.ui(.caption2))
@@ -358,14 +569,14 @@ struct ChaptersAndBookmarksView: View {
     @Environment(PlayerEngine.self) private var player
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var mode: Mode = .chapters
+    @State var mode: Mode = .chapters
     @State private var editing: Bookmark?
 
     var body: some View {
         NavigationStack {
             Group {
                 switch mode {
-                case .chapters: chapterList
+                case .chapters: PlayerChapterList { dismiss() }
                 case .bookmarks: bookmarkList
                 }
             }
@@ -377,8 +588,12 @@ struct ChaptersAndBookmarksView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 240)
                 }
+                if mode == .bookmarks, let book = player.book {
+                    ToolbarItem(placement: .topBarLeading) { BookmarkShareButton(book: book) }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Close")
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -394,33 +609,6 @@ struct ChaptersAndBookmarksView: View {
                 editing = nil
             }
             Button("Cancel", role: .cancel) { editing = nil }
-        }
-    }
-
-    private var chapterList: some View {
-        ScrollViewReader { proxy in
-            List(player.chapters) { chapter in
-                Button {
-                    player.jump(to: chapter)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(chapter.title)
-                            .fontWeight(chapter.id == player.currentChapter?.id ? .semibold : .regular)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 20)
-                        Text(TimeFormat.clock(chapter.duration))
-                            .font(.ui(.subheadline).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .foregroundStyle(chapter.id == player.currentChapter?.id ? Color.accentColor : Color.primary)
-                }
-                .id(chapter.id)
-            }
-            .listStyle(.plain)
-            .onAppear {
-                if let id = player.currentChapter?.id { proxy.scrollTo(id, anchor: .center) }
-            }
         }
     }
 
@@ -459,6 +647,45 @@ struct ChaptersAndBookmarksView: View {
         .overlay {
             if items.isEmpty {
                 ContentUnavailableView("No bookmarks", systemImage: "bookmark", description: Text("Tap the bookmark button in the player to save your place."))
+            }
+        }
+    }
+}
+
+/// The chapters of the book that's playing; the current one is highlighted and in view.
+struct PlayerChapterList: View {
+    var onPick: () -> Void = {}
+    @Environment(PlayerEngine.self) private var player
+
+    var body: some View {
+        let current = player.currentChapter?.id
+        ScrollViewReader { proxy in
+            List(player.chapters) { chapter in
+                let isCurrent = chapter.id == current
+                Button {
+                    player.jump(to: chapter)
+                    onPick()
+                } label: {
+                    HStack {
+                        Text(chapter.title)
+                            .fontWeight(isCurrent ? .semibold : .regular)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 20)
+                        Text(TimeFormat.clock(chapter.duration))
+                            .font(.ui(.subheadline).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                }
+                .listRowBackground(Color.clear)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .id(chapter.id)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
+            .onChange(of: current) { _, new in
+                if let new { withAnimation { proxy.scrollTo(new, anchor: .center) } }
             }
         }
     }

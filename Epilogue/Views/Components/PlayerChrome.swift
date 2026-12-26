@@ -25,18 +25,33 @@ struct PlayerChrome: ViewModifier {
                         .matchedTransitionSource(id: "player", in: transition)
                 }
             })
-            .fullScreenCover(item: $presented) { kind in
-                switch kind {
-                case .book:
-                    PlayerView().navigationTransition(.zoom(sourceID: "player", in: transition))
-                case .music:
-                    MusicPlayerView().navigationTransition(.zoom(sourceID: "player", in: transition))
-                }
+            .fullPlayer($presented) { player in player.navigationTransition(.zoom(sourceID: "player", in: transition)) }
+    }
+}
+
+/// The full-screen players. They cover the rest of the app, so they show its error messages while they're open.
+struct FullPlayer<Styled: View>: ViewModifier {
+    @Binding var presented: PlayerKind?
+    @ViewBuilder let style: (AnyView) -> Styled
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: $presented, onDismiss: { model.isPlayerOpen = false }) { kind in
+                style(kind == .book ? AnyView(PlayerView()) : AnyView(MusicPlayerView()))
+                    .errorAlert(isActive: true)
+                    .onAppear { model.isPlayerOpen = true }
             }
+            // A book found with the iPhone's search opens on its own page.
+            .onChange(of: model.requestedBookID) { if model.requestedBookID != nil { presented = nil } }
     }
 }
 
 extension View {
+    func fullPlayer<Styled: View>(_ presented: Binding<PlayerKind?>, @ViewBuilder style: @escaping (AnyView) -> Styled) -> some View {
+        modifier(FullPlayer(presented: presented, style: style))
+    }
+
     func playerChrome() -> some View { modifier(PlayerChrome()) }
 }
 

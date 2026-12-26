@@ -18,7 +18,7 @@ struct PlexEdit {
         }
         let removed = old.filter { !new.contains($0) }
         if !removed.isEmpty {
-            fields.append(("\(field)[].tag.tag-", removed.joined(separator: ",")))
+            fields.append(("\(field)[].tag.tag-", removed.map { $0.replacingOccurrences(of: ",", with: "%2C") }.joined(separator: ",")))
         }
         fields.append(("\(field).locked", "1"))
     }

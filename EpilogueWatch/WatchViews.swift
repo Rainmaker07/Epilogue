@@ -91,6 +91,8 @@ struct WatchHomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 6) {
+                    // Without the phone these are the ones that play.
+                    if !model.isConnected, !WatchLibrary.shared.books.isEmpty { offlineLink }
                     if !model.state.isSignedIn {
                         note("Sign in to Plex in Epilogue on your iPhone first.")
                     } else if model.state.recents.isEmpty {
@@ -102,12 +104,24 @@ struct WatchHomeView: View {
                     if !model.isConnected, !model.state.recents.isEmpty {
                         note("Looking for your iPhone\u{2026}")
                     }
+                    if model.isConnected || WatchLibrary.shared.books.isEmpty { offlineLink }
                 }
                 .padding(.horizontal, 4)
             }
             .navigationTitle("Epilogue")
             .containerBackground(WatchTheme.background, for: .navigation)
         }
+    }
+
+    private var offlineLink: some View {
+        NavigationLink { WatchOfflineView() } label: {
+            Label("On This Watch", systemImage: "applewatch")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func note(_ text: String) -> some View {

@@ -30,7 +30,7 @@ jobs:
       contains(github.event.head_commit.message, '[run]') ||
       contains(github.event.head_commit.message, '[testflight]')
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -97,12 +97,34 @@ jobs:
             2>&1 | tee build-tv.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build-tv.log
 
+      - name: Test (iOS Simulator)
+        run: |
+          set -o pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          runtimes = json.load(sys.stdin)['devices']
+          phones = [(r, d) for r in sorted(runtimes) if 'iOS' in r for d in runtimes[r] if d['name'].startswith('iPhone')]
+          print(phones[-1][1]['udid'])")
+          for attempt in 1 2; do
+            xcodebuild test \
+              -project Epilogue.xcodeproj \
+              -scheme Epilogue \
+              -destination "id=$device" \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              2>&1 | tee test.log | grep -E "error:|Executed|TEST (SUCCEEDED|FAILED)" || true
+            if grep -q "TEST SUCCEEDED" test.log; then exit 0; fi
+            # A real mistake fails the same way again; only a simulator that didn't start gets a second try.
+            if grep -qE "error: -\[|error:.*\.swift|\.swift:[0-9]+: error" test.log; then exit 1; fi
+          done
+          exit 1
+
       - name: Summarize errors
         if: failure()
         run: |
           echo "### Compiler errors" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cat build.log build-tv.log 2>/dev/null | grep -E "error:" | sort -u | head -100 >> "$GITHUB_STEP_SUMMARY" || true
+          cat build.log build-tv.log test.log 2>/dev/null | grep -E "error:" | sort -u | head -100 >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build log
@@ -113,6 +135,7 @@ jobs:
           path: |
             build.log
             build-tv.log
+            test.log
           if-no-files-found: ignore
 
   testflight:

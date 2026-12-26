@@ -9,6 +9,7 @@ final class MetadataIndexer {
     static let embeddedKey = "metadata.embedded"
     static var readsEmbedded: Bool { UserDefaults.standard.object(forKey: embeddedKey) as? Bool ?? true }
 
+    /// By server and book, like everything else that is saved.
     private(set) var embeddedNarrators: [String: [String]]
     private(set) var isRefreshing = false
     private(set) var detailedCount = 0
@@ -21,6 +22,15 @@ final class MetadataIndexer {
 
     init() {
         embeddedNarrators = AppFiles.load([String: [String]].self, from: "embedded-narrators.json") ?? [:]
+    }
+
+    /// Older versions saved these with the book number only.
+    func adoptOldNarrators(key: (String) -> String) {
+        guard embeddedNarrators.keys.contains(where: { !$0.contains(":") }) else { return }
+        embeddedNarrators = Dictionary(
+            embeddedNarrators.map { ($0.key.contains(":") ? $0.key : key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first }
+        )
+        AppFiles.save(embeddedNarrators, to: "embedded-narrators.json")
     }
 
     /// Share of books whose detailed information is saved on this device.
@@ -42,21 +52,22 @@ final class MetadataIndexer {
         task = Task { [weak self] in
             for book in books {
                 guard !Task.isCancelled, NetworkMonitor.isOnlineNow else { break }
+                let key = model.key(book.id)
                 let known = server.hasCached("children-\(book.id)")
-                if known && !force && !(Self.readsEmbedded && self?.needsNarrator(book) == true) {
+                if known && !force && !(Self.readsEmbedded && self?.needsNarrator(book, key) == true) {
                     continue
                 }
                 let tracks = (try? await server.cachedChildren(book.id, preferCache: known && !force)) ?? []
                 if force || !known { _ = try? await server.cachedList("/library/metadata/\(book.id)", suffix: "meta-\(book.id)") }
-                if Self.readsEmbedded, self?.needsNarrator(book) == true,
+                if Self.readsEmbedded, self?.needsNarrator(book, key) == true,
                    let track = tracks.first(where: { $0.part != nil }), let part = track.part {
-                    let local = model.downloads.localURL(bookKey: model.key(book.id), trackID: track.ratingKey)
+                    let local = model.downloads.localURL(bookKey: key, trackID: track.ratingKey)
                     let url = local ?? server.streamURL(partKey: part.key)
                     let mime = PlayerEngine.mimeType(container: part.container, file: part.file)
                     if let names = await Self.embeddedNarrators(url: url, mimeType: mime) {
-                        self?.store(names, for: book.id)  // "no narrator in this file" is remembered too, so it isn't read again
+                        self?.store(names, for: key)  // "no narrator in this file" is remembered too, so it isn't read again
                     } else {
-                        self?.unreadable.insert(book.id)
+                        self?.unreadable.insert(key)
                     }
                 }
                 if !known, server.hasCached("children-\(book.id)") { self?.detailedCount += 1 }
@@ -80,12 +91,12 @@ final class MetadataIndexer {
         onNarratorsChanged?()
     }
 
-    private func needsNarrator(_ book: Book) -> Bool {
-        book.overlay.narrators.isEmpty && embeddedNarrators[book.id] == nil && !unreadable.contains(book.id)
+    private func needsNarrator(_ book: Book, _ key: String) -> Bool {
+        book.overlay.narrators.isEmpty && embeddedNarrators[key] == nil && !unreadable.contains(key)
     }
 
-    private func store(_ names: [String], for id: String) {
-        embeddedNarrators[id] = names
+    private func store(_ names: [String], for key: String) {
+        embeddedNarrators[key] = names
         unsaved += 1
         if unsaved >= 25 { save() }     // a long run isn't lost if the app is closed halfway
     }

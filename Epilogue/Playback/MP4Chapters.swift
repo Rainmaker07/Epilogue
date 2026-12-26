@@ -10,8 +10,11 @@ enum MP4Chapters {
         guard let source = Source(url: url), let moov = await findMoov(source) else { return [] }
         // The audio track's sample tables can be tens of MB: fetch only what chapters need.
         guard let bytes = await compactMoov(source, moov) else { return [] }
-        if let chpl = chplChapters(in: bytes) { return chpl }
-        return await quickTimeChapters(moov: bytes, source: source)
+        let nero = chplChapters(in: bytes)
+        // The first kind can't count past 255: longer books have the rest only in the second one.
+        if let nero, nero.count < 255 { return nero }
+        let track = await quickTimeChapters(moov: bytes, source: source)
+        return track.count > (nero?.count ?? 0) ? track : nero ?? track
     }
 
     /// Reads moov's small boxes (udta, small tracks) and, from big tracks, only tkhd and tref.

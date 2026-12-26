@@ -95,7 +95,7 @@ struct SeriesListView: View {
                 .listRowBackground(Color.clear)
             }
             ForEach(groups) { group in
-                NavigationLink(value: group.isPlaylist ? Route.bookPlaylist(group.name) : Route.series(group.name)) {
+                NavigationLink(value: group.isPlaylist ? Route.bookPlaylist(group.playlistID) : Route.series(group.name)) {
                     HStack(spacing: 16) {
                         StackedCovers(books: group.books)
                         VStack(alignment: .leading, spacing: 2) {
@@ -147,12 +147,13 @@ struct StackedCovers: View {
 }
 
 struct SeriesDetailView: View {
+    /// The series, or the Plex number of a playlist.
     let name: String
     var playlist = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let group = playlist ? model.playlistGroups.first(where: { $0.name == name }) : model.series(named: name) {
+        if let group = playlist ? model.playlistGroups.first(where: { $0.playlistID == name }) : model.series(named: name) {
             List(group.books) { book in
                 NavigationLink(value: Route.book(book.id)) {
                     BookRow(book: book, leading: playlist ? nil : (book.seriesIndex ?? "–"))
@@ -160,7 +161,7 @@ struct SeriesDetailView: View {
                 .bookContextMenu(book)
             }
             .listStyle(.plain)
-            .navigationTitle(name)
+            .navigationTitle(group.name)
         } else {
             ContentUnavailableView("Series not found", systemImage: "square.stack.3d.up.slash")
         }

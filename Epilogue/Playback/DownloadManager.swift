@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// Offline copies of books. Files are stored untouched (original M4B/MP3) in Application Support.
+/// Offline copies of books and music. Files are stored untouched (original M4B/MP3) in Application Support.
+/// The system does the downloading, so it goes on while the app is in the background or closed.
 @MainActor @Observable
 final class DownloadManager {
     enum State: Equatable {
@@ -9,6 +10,16 @@ final class DownloadManager {
         case downloading(Double)
         case downloaded
         case failed(String)
+
+        /// What the download button does now, for VoiceOver.
+        var actionName: String {
+            switch self {
+            case .notDownloaded: return "Download"
+            case .downloading(let progress): return "Cancel download, \(Int(progress * 100)) percent done"
+            case .downloaded: return "Downloaded. Remove download"
+            case .failed: return "Download failed. Try again"
+            }
+        }
     }
 
     struct Entry: Codable, Hashable {
@@ -20,18 +31,52 @@ final class DownloadManager {
         var quality: Int?
     }
 
+    /// A download that isn't complete yet. Kept on disk, so it's picked up again after the app was closed.
+    private struct Job: Codable {
+        struct File: Codable {
+            var track: String
+            var partKey: String
+            var name: String
+            /// Set while Plex converts the song to a smaller file; if it can't, the original is taken instead.
+            var converted: String?
+            var seconds: TimeInterval
+            var bytes: Int64?       // nil until it's on this device
+        }
+
+        var title: String
+        var machine: String
+        var quality: Int
+        var files: [File]
+        var failed = false
+        var totalSeconds: TimeInterval { max(1, files.reduce(0) { $0 + $1.seconds }) }
+        var bytes: Int64 { files.reduce(0) { $0 + ($1.bytes ?? 0) } }
+    }
+
     private(set) var entries: [String: Entry] { didSet { indexTracks() } }
     /// Track to file name for everything downloaded, so song lists don't search every download for each row.
     @ObservationIgnored private var trackFiles: [String: String] = [:]
     private(set) var active: [String: Double] = [:]
     private(set) var failures: [String: String] = [:]
+    private var jobs: [String: Job]
+    /// Files left behind by downloads that no longer exist (made by older versions of the app).
+    private(set) var leftoverBytes: Int64 = 0
 
     @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
-    @ObservationIgnored private var cancelled: Set<String> = []
+    @ObservationIgnored private var fractions: [String: Double] = [:]
+    @ObservationIgnored private var attempts: [String: Int] = [:]
+    @ObservationIgnored private lazy var transfer = DownloadTransfer(owner: self)
+    /// The server to download from, wherever it can be reached now.
+    @ObservationIgnored var server: (() -> PlexServer?)?
+    @ObservationIgnored var reconnect: (() async -> Void)?
+    @ObservationIgnored var onCompleted: ((String) -> Void)?
 
     init() {
         entries = AppFiles.load([String: Entry].self, from: "downloads.json") ?? [:]
+        jobs = AppFiles.load([String: Job].self, from: "download-jobs.json") ?? [:]
         indexTracks()
+        for (key, job) in jobs {
+            if job.failed { failures[key] = "The download was interrupted." } else { active[key] = progress(of: key) }
+        }
     }
 
     private func indexTracks() {
@@ -53,7 +98,15 @@ final class DownloadManager {
         UserDefaults.standard.object(forKey: "downloads.cellular") as? Bool ?? false
     }
 
-    var totalBytes: Int64 { entries.values.reduce(0) { $0 + $1.bytes } }
+    /// Everything downloads take up, unfinished ones included.
+    var totalBytes: Int64 {
+        entries.values.reduce(0) { $0 + $1.bytes } + jobs.values.reduce(0) { $0 + $1.bytes } + leftoverBytes
+    }
+
+    var hasAnything: Bool { !entries.isEmpty || !jobs.isEmpty || leftoverBytes > 0 }
+    var failedKeys: [String] { failures.keys.sorted() }
+
+    func title(for key: String) -> String { entries[key]?.title ?? jobs[key]?.title ?? "Download" }
 
     func state(for key: String) -> State {
         if let progress = active[key] { return .downloading(progress) }
@@ -72,14 +125,9 @@ final class DownloadManager {
 
     /// Finds a downloaded copy of a track in any downloaded album, playlist or book.
     func localURL(forTrack trackID: String) -> URL? {
-        guard trackFiles[trackID] != nil else { return nil }
-        for entry in entries.values where entry.completed {
-            if let name = entry.files[trackID] {
-                let url = Self.folder.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: url.path) { return url }
-            }
-        }
-        return nil
+        guard let name = trackFiles[trackID] else { return nil }
+        let url = Self.folder.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     func localURL(bookKey: String, trackID: String) -> URL? {
@@ -87,6 +135,8 @@ final class DownloadManager {
         let url = Self.folder.appendingPathComponent(name)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
+
+    // MARK: Starting
 
     func download(_ book: Book, model: AppModel) async {
         guard let server = model.server else { return }
@@ -96,224 +146,312 @@ final class DownloadManager {
     }
 
     /// Downloads any set of Plex tracks (an audiobook, a music album or a playlist) under `key`.
+    /// Returns once the system has taken it over.
     func download(
         key: String, title: String, server: PlexServer, quality: Int = 0,
         loadTracks: () async throws -> [PlexMetadata]
     ) async {
         guard active[key] == nil else { return }
         failures[key] = nil
-        cancelled.remove(key)
         active[key] = 0
-        var entry = Entry(title: title, files: [:], bytes: 0, completed: false, quality: quality > 0 ? quality : nil)
         do {
             let tracks = try await loadTracks()
-            let totalSeconds = max(1, tracks.reduce(0) { $0 + $1.seconds })
-            var doneSeconds: TimeInterval = 0
-            for track in tracks {
-                guard let part = track.part, !cancelled.contains(key) else { continue }
-                let originalExt = URL(fileURLWithPath: part.file ?? "").pathExtension.nonEmpty ?? part.container ?? "m4b"
-                let stem = "\(key.replacingOccurrences(of: ":", with: "_"))_\(track.ratingKey)"
-                let weight = track.seconds / totalSeconds
-                let base = doneSeconds / totalSeconds
-                let progress: (Double) -> Void = { fraction in
-                    let value = base + fraction * weight
-                    // Small steps only, so a long download doesn't keep redrawing the lists that show it.
-                    if let shown = self.active[key], abs(value - shown) >= 0.005 { self.active[key] = value }
-                }
-                var name = "\(stem).\(originalExt)"
-                if quality > 0 {
-                    let converted = "\(stem)_\(quality).mp3"
-                    if FileManager.default.fileExists(atPath: Self.folder.appendingPathComponent(converted).path) {
-                        name = converted
-                    } else {
-                        let temporary = Self.folder.appendingPathComponent(converted)
-                        do {
-                            try await fetch(server.transcodeURL(trackID: track.ratingKey, kbps: quality), to: temporary, key: key, progress: progress)
-                            let bytes = (try? FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber)?.int64Value ?? 0
-                            if bytes < 20_000 { throw PlexError.invalidResponse }
-                            name = converted
-                        } catch {
-                            try? FileManager.default.removeItem(at: temporary)
-                            if cancelled.contains(key) { throw error }
-                            // Conversion isn't available: keep the original file instead.
-                        }
-                    }
-                }
-                let destination = Self.folder.appendingPathComponent(name)
-                if !FileManager.default.fileExists(atPath: destination.path) {
-                    try await fetch(server.streamURL(partKey: part.key), to: destination, key: key, progress: progress)
-                }
-                let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
-                entry.files[track.ratingKey] = name
-                entry.bytes += size
-                doneSeconds += track.seconds
-                active[key] = doneSeconds / totalSeconds
+            guard active[key] != nil else { return }        // cancelled meanwhile
+            let stem = key.replacingOccurrences(of: ":", with: "_")
+            let files = tracks.compactMap { track -> Job.File? in
+                guard let part = track.part else { return nil }
+                let ext = URL(fileURLWithPath: part.file ?? "").pathExtension.nonEmpty ?? part.container ?? "m4b"
+                let base = "\(stem)_\(track.ratingKey)"
+                return Job.File(
+                    track: track.ratingKey, partKey: part.key, name: "\(base).\(ext)",
+                    converted: quality > 0 ? "\(base)_\(quality).mp3" : nil, seconds: track.seconds
+                )
             }
-            if cancelled.contains(key) {
-                removeFiles(entry)
-            } else if entry.files.isEmpty {
+            guard !files.isEmpty else {
                 failures[key] = "There were no files to download."
-            } else {
-                entry.completed = true
-                entries[key] = entry
-                persist()
+                active[key] = nil
+                return
             }
+            jobs[key] = Job(title: title, machine: server.machineIdentifier, quality: quality, files: files)
+            for file in files { attempts[taskID(key, file.track)] = nil }
+            saveJobs()
+            enqueue(key)
         } catch {
-            // After a failure the finished files stay, so trying again continues from there; a cancel cleans them up.
-            if cancelled.contains(key) { removeFiles(entry) } else { failures[key] = error.localizedDescription }
+            if active[key] != nil { failures[key] = error.localizedDescription }
+            active[key] = nil
         }
-        active[key] = nil
-        tasks[key] = nil
     }
 
+    private func taskID(_ key: String, _ track: String) -> String { "\(key)|\(track)" }
+
+    /// Hands every file that isn't here yet, and isn't on its way, to the system.
+    private func enqueue(_ key: String) {
+        guard var job = jobs[key], !job.failed else { return }
+        for index in job.files.indices where job.files[index].bytes == nil {
+            let file = job.files[index]
+            // Already here from an earlier try.
+            if let size = Self.size(of: file.converted ?? file.name) {
+                if let converted = file.converted { job.files[index].name = converted; job.files[index].converted = nil }
+                job.files[index].bytes = size
+                continue
+            }
+            let id = taskID(key, file.track)
+            guard tasks[id] == nil, let server = server?(), server.machineIdentifier == job.machine else { continue }
+            let url = file.converted == nil
+                ? server.streamURL(partKey: file.partKey)
+                : server.transcodeURL(trackID: file.track, kbps: job.quality)
+            var request = PlexHTTP.request(url, timeout: 120)
+            request.allowsCellularAccess = allowsCellular
+            tasks[id] = transfer.start(request, id: id)
+        }
+        jobs[key] = job
+        saveJobs()
+        finishIfComplete(key)
+    }
+
+    /// Continues what was still going on when the app was closed. Needs the server, so it's called once that is known.
+    func resume() async {
+        for task in await transfer.running() {
+            guard let id = task.taskDescription, let (key, _) = split(id), jobs[key]?.failed == false, tasks[id] == nil else {
+                if let id = task.taskDescription, tasks[id] !== task { task.cancel() }
+                continue
+            }
+            tasks[id] = task
+        }
+        for key in jobs.keys { enqueue(key) }
+        measureLeftovers()
+    }
+
+    /// The server has another address: what's still waiting to start would go to the old one.
+    func serverMoved() {
+        for (key, job) in jobs where !job.failed {
+            for file in job.files where file.bytes == nil {
+                let id = taskID(key, file.track)
+                guard let task = tasks[id], task.countOfBytesReceived == 0 else { continue }
+                tasks[id] = nil
+                task.cancel()
+            }
+            enqueue(key)
+        }
+    }
+
+    // MARK: What the system reports
+
+    private func split(_ id: String) -> (key: String, track: String)? {
+        guard let bar = id.lastIndex(of: "|") else { return nil }
+        return (String(id[..<bar]), String(id[id.index(after: bar)...]))
+    }
+
+    private func progress(of key: String) -> Double {
+        guard let job = jobs[key] else { return 0 }
+        let done = job.files.reduce(0.0) { sum, file in
+            sum + file.seconds * (file.bytes != nil ? 1 : fractions[taskID(key, file.track)] ?? 0)
+        }
+        return min(1, done / job.totalSeconds)
+    }
+
+    fileprivate func progressed(_ id: String, fraction: Double) {
+        fractions[id] = fraction
+        guard let (key, _) = split(id), let shown = active[key] else { return }
+        let value = progress(of: key)
+        // Small steps only, so a long download doesn't keep redrawing the lists that show it.
+        if abs(value - shown) >= 0.005 { active[key] = value }
+    }
+
+    /// The file has to be moved before this returns; the system deletes it right after.
+    fileprivate func received(_ task: URLSessionDownloadTask, id: String, at temporary: URL) {
+        guard let (key, track) = split(id), var job = jobs[key],
+              let index = job.files.firstIndex(where: { $0.track == track }), job.files[index].bytes == nil else { return }
+        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let size = (try? FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let file = job.files[index]
+        let converted = file.converted != nil
+        guard (200..<300).contains(status), size >= (converted ? 20_000 : 1) else {
+            tasks[id] = nil
+            if converted {
+                // Conversion isn't available: get the original file instead.
+                job.files[index].converted = nil
+                jobs[key] = job
+                enqueue(key)
+            } else {
+                fail(key, "The Plex server answered with HTTP \(status).")
+            }
+            return
+        }
+        let name = file.converted ?? file.name
+        let destination = Self.folder.appendingPathComponent(name)
+        do {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: temporary, to: destination)
+        } catch {
+            fail(key, error.localizedDescription)
+            return
+        }
+        job.files[index].name = name
+        job.files[index].converted = nil
+        job.files[index].bytes = size
+        jobs[key] = job
+        tasks[id] = nil
+        fractions[id] = nil
+        saveJobs()
+        active[key] = progress(of: key)
+        finishIfComplete(key)
+    }
+
+    fileprivate func ended(_ task: URLSessionTask, id: String, error: Error?) {
+        // Cancelled on purpose, or replaced by a newer try.
+        guard let error, let (key, _) = split(id), let job = jobs[key], !job.failed,
+              tasks[id] == nil || tasks[id] === task else { return }
+        tasks[id] = nil
+        fractions[id] = nil
+        attempts[id, default: 0] += 1
+        guard attempts[id, default: 0] < 4 else { fail(key, error.localizedDescription); return }
+        Task {
+            // Usually a connection that dropped; the server may have another address by now.
+            await reconnect?()
+            enqueue(key)
+        }
+    }
+
+    private func finishIfComplete(_ key: String) {
+        guard let job = jobs[key], job.files.allSatisfy({ $0.bytes != nil }) else { return }
+        entries[key] = Entry(
+            title: job.title,
+            files: Dictionary(job.files.map { ($0.track, $0.name) }, uniquingKeysWith: { first, _ in first }),
+            bytes: job.bytes, completed: true, quality: job.quality > 0 ? job.quality : nil
+        )
+        jobs[key] = nil
+        active[key] = nil
+        failures[key] = nil
+        saveJobs()
+        persist()
+        onCompleted?(key)
+    }
+
+    /// The files that did arrive stay, so trying again continues from there.
+    private func fail(_ key: String, _ message: String) {
+        jobs[key]?.failed = true
+        failures[key] = message
+        active[key] = nil
+        stopTasks(of: key)
+        saveJobs()
+    }
+
+    private func stopTasks(of key: String) {
+        for (id, task) in tasks where split(id)?.key == key {
+            tasks[id] = nil
+            fractions[id] = nil
+            task.cancel()
+        }
+    }
+
+    // MARK: Removing
+
+    /// Stops a download and deletes what had arrived.
     func cancel(_ key: String) {
-        cancelled.insert(key)
-        tasks[key]?.cancel()
+        let job = jobs.removeValue(forKey: key)
+        active[key] = nil
+        failures[key] = nil
+        stopTasks(of: key)
+        if let job { removeFiles(job.files.map(\.name) + job.files.compactMap(\.converted)) }
+        saveJobs()
     }
 
     func remove(_ key: String) {
-        if let entry = entries[key] { removeFiles(entry) }
-        entries[key] = nil
+        if jobs[key] != nil { cancel(key) }
+        let removed = entries.removeValue(forKey: key)
         failures[key] = nil
+        if let removed { removeFiles(Array(removed.files.values)) }
         persist()
     }
 
     func removeAll() {
-        for key in entries.keys { remove(key) }
-        // Files left behind by downloads that never finished.
-        guard active.isEmpty else { return }
+        for key in Set(entries.keys).union(jobs.keys) { remove(key) }
         failures = [:]
-        for file in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] {
-            try? FileManager.default.removeItem(at: file)
-        }
+        for file in Self.files() { try? FileManager.default.removeItem(at: file) }
+        leftoverBytes = 0
     }
 
-    private func removeFiles(_ entry: Entry) {
-        for name in entry.files.values {
+    private func removeFiles(_ names: [String]) {
+        // An album and a playlist can share a song: keep files another download still uses.
+        let used = Set(entries.values.flatMap(\.files.values))
+        for name in names where !used.contains(name) {
             try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name))
         }
     }
 
-    private func persist() {
-        AppFiles.save(entries, to: "downloads.json")
+    private func measureLeftovers() {
+        let known = Set(entries.values.flatMap(\.files.values)).union(jobs.values.flatMap { $0.files.flatMap { [$0.name, $0.converted ?? ""] } })
+        leftoverBytes = Self.files().filter { !known.contains($0.lastPathComponent) }
+            .reduce(0) { $0 + (Self.size(of: $1.lastPathComponent) ?? 0) }
     }
 
-    private func fetch(_ url: URL, to destination: URL, key: String, progress: @escaping (Double) -> Void) async throws {
-        var request = PlexHTTP.request(url, timeout: 120)
-        request.allowsCellularAccess = allowsCellular
-        // Use a completion-handler task so the temporary file can be moved before it is deleted.
-        var watcher: Task<Void, Never>?
-        defer { watcher?.cancel() }     // a failed download never reports "finished", so stop watching it here
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let download = URLSession.shared.downloadTask(with: request) { temp, response, error in
-                if let error { continuation.resume(throwing: error); return }
-                guard let temp, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                    continuation.resume(throwing: PlexError.invalidResponse)
-                    return
-                }
-                do {
-                    try? FileManager.default.removeItem(at: destination)
-                    try FileManager.default.moveItem(at: temp, to: destination)
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-            tasks[key] = download
-            let observedProgress = download.progress
-            watcher = Task { @MainActor in
-                while !Task.isCancelled, !observedProgress.isFinished, !observedProgress.isCancelled {
-                    progress(observedProgress.fractionCompleted)
-                    try? await Task.sleep(for: .milliseconds(400))
-                }
-            }
-            download.resume()
+    private static func files() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    private static func size(of name: String) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value
+    }
+
+    private func persist() { AppFiles.save(entries, to: "downloads.json") }
+    private func saveJobs() { AppFiles.save(jobs, to: "download-jobs.json") }
+
+    /// The system started the app only to hand over finished files; it wants to hear when that's done.
+    func handleBackgroundEvents(_ done: @escaping () -> Void) { transfer.finished = done }
+}
+
+/// The system's side of downloading.
+private final class DownloadTransfer: NSObject, URLSessionDownloadDelegate {
+    private weak var owner: DownloadManager?
+    private var session: URLSession!
+    @MainActor var finished: (() -> Void)?
+
+    @MainActor
+    init(owner: DownloadManager) {
+        self.owner = owner
+        super.init()
+        let config = URLSessionConfiguration.background(withIdentifier: "epilogue.downloads")
+        config.sessionSendsLaunchEvents = true
+        config.isDiscretionary = false
+        config.httpMaximumConnectionsPerHost = 2        // a small server has other things to do
+        config.timeoutIntervalForResource = 3 * 24 * 3600
+        // On the main queue: files are moved as soon as they arrive, and everything stays in order.
+        session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
+    }
+
+    func start(_ request: URLRequest, id: String) -> URLSessionDownloadTask {
+        let task = session.downloadTask(with: request)
+        task.taskDescription = id
+        task.resume()
+        return task
+    }
+
+    func running() async -> [URLSessionDownloadTask] {
+        await session.allTasks.compactMap { $0 as? URLSessionDownloadTask }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0, let id = downloadTask.taskDescription else { return }
+        let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        MainActor.assumeIsolated { owner?.progressed(id, fraction: fraction) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let id = downloadTask.taskDescription else { return }
+        MainActor.assumeIsolated { owner?.received(downloadTask, id: id, at: location) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let id = task.taskDescription else { return }
+        MainActor.assumeIsolated { owner?.ended(task, id: id, error: error) }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        MainActor.assumeIsolated {
+            finished?()
+            finished = nil
         }
-    }
-}
-
-struct Bookmark: Codable, Identifiable, Hashable {
-    var id = UUID()
-    var position: TimeInterval
-    var chapterTitle: String?
-    var note: String
-    var createdAt = Date()
-    var modifiedAt = Date()
-    var deleted = false
-}
-
-extension Bookmark {
-    // Declared in an extension so the memberwise initializer stays available.
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(UUID.self, forKey: .id)
-        position = try c.decode(TimeInterval.self, forKey: .position)
-        chapterTitle = try c.decodeIfPresent(String.self, forKey: .chapterTitle)
-        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
-        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
-        modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? createdAt
-        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
-    }
-}
-
-@MainActor @Observable
-final class BookmarkStore {
-    private(set) var bookmarks: [String: [Bookmark]]
-    @ObservationIgnored var onChange: (() -> Void)?
-
-    init() {
-        bookmarks = AppFiles.load([String: [Bookmark]].self, from: "bookmarks.json") ?? [:]
-    }
-
-    func list(for key: String) -> [Bookmark] {
-        (bookmarks[key] ?? []).filter { !$0.deleted }.sorted { $0.position < $1.position }
-    }
-
-    func add(_ bookmark: Bookmark, for key: String) {
-        var stamped = bookmark
-        stamped.modifiedAt = Date()
-        bookmarks[key, default: []].append(stamped)
-        save()
-    }
-
-    func update(_ bookmark: Bookmark, for key: String) {
-        guard let index = bookmarks[key]?.firstIndex(where: { $0.id == bookmark.id }) else { return }
-        var stamped = bookmark
-        stamped.modifiedAt = Date()
-        bookmarks[key]?[index] = stamped
-        save()
-    }
-
-    func delete(_ id: UUID, for key: String) {
-        guard let index = bookmarks[key]?.firstIndex(where: { $0.id == id }) else { return }
-        bookmarks[key]?[index].deleted = true
-        bookmarks[key]?[index].modifiedAt = Date()
-        save()
-    }
-
-    private func save() {
-        AppFiles.save(bookmarks, to: "bookmarks.json")
-        onChange?()
-    }
-
-    func exportData() -> Data? { try? JSONEncoder().encode(bookmarks) }
-
-    func merge(_ data: Data) -> Bool {
-        guard let remote = try? JSONDecoder().decode([String: [Bookmark]].self, from: data) else { return false }
-        var changed = false
-        for (key, theirs) in remote {
-            var mine = bookmarks[key] ?? []
-            for bookmark in theirs {
-                if let index = mine.firstIndex(where: { $0.id == bookmark.id }) {
-                    if bookmark.modifiedAt > mine[index].modifiedAt { mine[index] = bookmark; changed = true }
-                } else {
-                    mine.append(bookmark)
-                    changed = true
-                }
-            }
-            bookmarks[key] = mine
-        }
-        if changed { AppFiles.save(bookmarks, to: "bookmarks.json") }
-        return changed
     }
 }

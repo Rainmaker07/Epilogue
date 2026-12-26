@@ -47,6 +47,16 @@ final class PlayerEngine {
     @ObservationIgnored var onError: ((String) -> Void)?
     /// Waits for the network and looks up the server's current address.
     @ObservationIgnored var reconnect: (() async -> Void)?
+    /// The book played to its end by itself (not stopped by the sleep timer).
+    /// Returns true when another book follows.
+    @ObservationIgnored var onBookEnded: ((Book) -> Bool)?
+    @ObservationIgnored var onPaused: (() -> Void)?
+    /// Most of the book has been heard: time to get the next one ready.
+    @ObservationIgnored var onNearEnd: ((Book) -> Void)?
+    /// Where you were before a jump, offered for a short while as a way back.
+    private(set) var jumpOrigin: TimeInterval?
+    /// True when this book has a speed of its own.
+    private(set) var hasOwnRate = false
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     // Recovery after a stream fails.
     @ObservationIgnored private var skipMimeHint = false
@@ -56,9 +66,7 @@ final class PlayerEngine {
     @ObservationIgnored private var lastFailure = Date.distantPast
     @ObservationIgnored private weak var lastFailedItem: AVPlayerItem?
     // While a seek is under way the player still reports the old time (or 0), so `position` keeps the target.
-    @ObservationIgnored private var seekToken = 0
-    @ObservationIgnored private var seekPending = false
-    @ObservationIgnored private var seekStarted = Date.distantPast
+    @ObservationIgnored private var seekState = SeekState()
     /// Whether playback should begin once the current file is ready.
     @ObservationIgnored private var wantsPlay = false
     /// The book played to its very end.
@@ -67,7 +75,16 @@ final class PlayerEngine {
     @ObservationIgnored private var startRequest = 0
     @ObservationIgnored private var watchdog: Task<Void, Never>?
 
-    private let player = AVPlayer()
+    private let player = AVQueuePlayer()
+    /// The file being played. The queue player drops an item by itself when it ends or fails, so this is kept separately.
+    @ObservationIgnored private var loaded: AVPlayerItem?
+    /// The next file, opened ahead of time so it follows without a pause.
+    @ObservationIgnored private var upcoming: (index: Int, item: AVPlayerItem)?
+    @ObservationIgnored private var localFile: ((String) -> URL?)?
+    @ObservationIgnored private var reports: PlexReports?
+    @ObservationIgnored private let audioEvents = AudioSessionEvents()
+    @ObservationIgnored private var jumpClear: Task<Void, Never>?
+    @ObservationIgnored private var nearEndReported = false
     @ObservationIgnored private var server: PlexServer?
     @ObservationIgnored private var progressStore: ProgressStore?
     @ObservationIgnored private var progressKey = ""
@@ -93,6 +110,26 @@ final class PlayerEngine {
         return value > 0 ? value : 30
     }
 
+    /// Off: the headphones' next and previous buttons skip seconds. On: they jump a whole chapter.
+    static var headphonesSkipChapters: Bool { UserDefaults.standard.bool(forKey: "player.headphoneChapters") }
+
+    /// Whether the lock screen's bar covers the chapter (default) or the whole book.
+    static var lockScreenShowsChapter: Bool {
+        UserDefaults.standard.object(forKey: "player.lockScreenChapter") as? Bool ?? true
+    }
+
+    private static let bookRatesKey = "player.bookRates"
+    private static var bookRates: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: bookRatesKey) as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: bookRatesKey) }
+    }
+
+    /// The speed of every book that has none of its own.
+    static var generalRate: Float {
+        let saved = UserDefaults.standard.double(forKey: "player.rate")
+        return saved > 0 ? Float(saved) : 1
+    }
+
     static var liveActivityEnabled: Bool {
         UserDefaults.standard.object(forKey: "player.liveActivity") as? Bool ?? true
     }
@@ -106,8 +143,7 @@ final class PlayerEngine {
     }
 
     init() {
-        let savedRate = UserDefaults.standard.double(forKey: "player.rate")
-        rate = savedRate > 0 ? Float(savedRate) : 1
+        rate = Self.generalRate
         player.automaticallyWaitsToMinimizeStalling = true
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
         configureRemoteCommands()
@@ -144,7 +180,8 @@ final class PlayerEngine {
 
     // MARK: - Loading
 
-    func start(_ book: Book, model: AppModel, from startOverride: TimeInterval? = nil) async {
+    /// `keepingSleepTimer`: the next book of a series carries on with the timer that was running.
+    func start(_ book: Book, model: AppModel, from startOverride: TimeInterval? = nil, keepingSleepTimer: Bool = false) async {
         startRequest += 1
         let request = startRequest
         if self.book?.id == book.id {
@@ -157,22 +194,28 @@ final class PlayerEngine {
         isLoading = true
         defer { if request == startRequest { isLoading = false } }
         do {
-            let raw = try await model.tracks(for: book)
+            let raw = try await model.tracksForPlayback(of: book)
             // Another book was chosen while this one's files were being looked up.
             guard request == startRequest else { return }
             guard !raw.isEmpty else {
-                model.errorMessage = "This book has no playable files."
+                onError?("This book has no playable files.")
                 return
             }
             let start = startOverride ?? model.resumePosition(for: book, tracks: raw)
+            let timer = keepingSleepTimer ? sleepDeadline : nil
             load(
                 book: book, tracks: raw, server: server, startAt: start,
-                progressStore: model.progress, stats: model.stats, progressKey: model.key(book.id),
+                progressStore: model.progress, stats: model.stats, reports: model.reports, progressKey: model.key(book.id),
                 coverURL: model.imageURL(book.thumb, size: 1024),
                 localFile: { [downloads = model.downloads, key = model.key(book.id)] trackID in
                     downloads.localURL(bookKey: key, trackID: trackID)
                 }
             )
+            if let timer, timer > Date() {
+                setSleepTimer(.minutes(sleepMinutes))
+                sleepDeadline = timer
+                refreshLiveActivity()
+            }
         } catch {
             model.errorMessage = error.localizedDescription
         }
@@ -180,8 +223,8 @@ final class PlayerEngine {
 
     private func load(
         book: Book, tracks raw: [PlexMetadata], server: PlexServer, startAt: TimeInterval,
-        progressStore: ProgressStore, stats: StatsStore, progressKey: String, coverURL: URL?,
-        localFile: (String) -> URL?
+        progressStore: ProgressStore, stats: StatsStore, reports: PlexReports, progressKey: String, coverURL: URL?,
+        localFile: @escaping (String) -> URL?
     ) {
         var list: [PlayableTrack] = []
         var offset: TimeInterval = 0
@@ -190,7 +233,7 @@ final class PlayerEngine {
             list.append(PlayableTrack(
                 id: track.ratingKey,
                 title: track.title.nonEmpty ?? "Part \(list.count + 1)",
-                url: localFile(track.ratingKey) ?? server.streamURL(partKey: part.key),
+                url: server.streamURL(partKey: part.key),
                 mimeType: Self.mimeType(container: part.container ?? track.media.first?.container, file: part.file),
                 duration: track.seconds,
                 start: offset,
@@ -213,7 +256,15 @@ final class PlayerEngine {
         self.server = server
         self.progressStore = progressStore
         self.stats = stats
+        self.reports = reports
+        self.localFile = localFile
         self.progressKey = progressKey
+        jumpOrigin = nil
+        nearEndReported = false
+        let own = Self.bookRates[progressKey]
+        hasOwnRate = own != nil
+        rate = own.map { Float($0) } ?? Self.generalRate
+        player.defaultRate = rate
         self.coverURL = coverURL
         setSleepTimer(nil)
 
@@ -241,7 +292,7 @@ final class PlayerEngine {
         guard let server, server.machineIdentifier == newServer.machineIdentifier, server != newServer else { return }
         self.server = newServer
         tracks = tracks.map { track in
-            guard !track.url.isFileURL, let key = track.partKey else { return track }
+            guard let key = track.partKey else { return track }
             var moved = track
             moved.url = newServer.streamURL(partKey: key)
             return moved
@@ -265,22 +316,24 @@ final class PlayerEngine {
     }
 
     private func itemFailed(_ item: AVPlayerItem, index: Int) {
-        guard player.currentItem === item, lastFailedItem !== item, tracks.indices.contains(index) else { return }
+        guard loaded === item, lastFailedItem !== item, tracks.indices.contains(index) else { return }
         lastFailedItem = item
         if Date().timeIntervalSince(lastFailure) > 60 { failureCount = 0 }
         lastFailure = Date()
         failureCount += 1
+        dropUpcoming()
+        player.pause()
         // A wrong file-type hint can make a good file fail right away: retry with AVPlayer working it out.
         // A connection that drops mid-book just needs reopening at the current spot.
         if failureCount <= 2 {
             if !itemStarted { skipMimeHint.toggle() }
-            let isLocal = tracks[index].url.isFileURL
+            let isLocal = source(of: tracks[index]).isFileURL
             let token = generation
             Task {
                 // The server may have another address by now.
                 if !isLocal { await self.reconnect?() }
                 // Something else was opened, or this was reopened by hand in the meantime.
-                guard token == self.generation, self.player.currentItem === item, self.tracks.indices.contains(index) else { return }
+                guard token == self.generation, self.loaded === item, self.tracks.indices.contains(index) else { return }
                 self.loadItem(at: index, localTime: max(0, self.position - self.tracks[index].start), autoplay: self.wantsPlay)
             }
             return
@@ -294,40 +347,66 @@ final class PlayerEngine {
         onError?("Couldn't play this book: \(Self.describe(item))")
     }
 
-    private func beginSeek() -> Int {
-        seekToken += 1
-        seekPending = true
-        seekStarted = Date()
-        return seekToken
+    /// The downloaded copy if it is (still) there, otherwise the server. Asked anew for every file,
+    /// so a download can finish or be removed while the book plays.
+    private func source(of track: PlayableTrack) -> URL { localFile?(track.id) ?? track.url }
+
+    private func makeItem(for track: PlayableTrack, mime: String?) -> AVPlayerItem {
+        let item = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: source(of: track), mime: mime))
+        // Speeding through pauses changes the speed all the time; this one handles that best for speech.
+        item.audioTimePitchAlgorithm = VoiceTap.skipsSilence ? .timeDomain : .spectral
+        attachVoice(to: item)
+        return item
     }
 
-    private func endSeek(_ token: Int) {
-        if token == seekToken { seekPending = false }
-    }
-
-    private func loadItem(at index: Int, localTime: TimeInterval, autoplay: Bool) {
-        guard tracks.indices.contains(index) else { return }
-        wantsPlay = autoplay
-        needsReload = false
-        itemStarted = false
-        let seek = beginSeek()
-        player.pause()
-        let track = tracks[index]
-        let item = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: track.url, mime: skipMimeHint ? nil : track.mimeType))
-        watchdog?.cancel()
-        if autoplay, !track.url.isFileURL {
-            watchdog = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled, let self, self.player.currentItem === item, self.wantsPlay,
-                      self.player.timeControlStatus != .playing, item.status != .failed else { return }
-                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
-                let check = await PlexHTTP.probe(track.url)
-                guard self.player.currentItem === item, self.wantsPlay, self.player.timeControlStatus != .playing else { return }
-                self.isBuffering = false
-                self.onError?("Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason).")
+    private func attachVoice(to item: AVPlayerItem) {
+        guard VoiceTap.boost || VoiceTap.skipsSilence else { return }
+        Task {
+            await VoiceTap.attach(to: item) { [weak self, weak item] silent in
+                MainActor.assumeIsolated {
+                    guard let self, let item else { return }
+                    self.silenceChanged(silent, in: item)
+                }
             }
         }
-        item.audioTimePitchAlgorithm = .spectral
+    }
+
+    /// Hurries through a pause and returns to normal as soon as the reading continues.
+    private func silenceChanged(_ silent: Bool, in item: AVPlayerItem) {
+        guard item === loaded, isPlaying, player.timeControlStatus == .playing else { return }
+        player.rate = silent && VoiceTap.skipsSilence ? max(rate * 2, 3) : rate
+    }
+
+    /// Voice boost or skipping silences was switched on or off.
+    func voiceSettingsChanged() {
+        dropUpcoming()
+        guard let loaded else { return }
+        loaded.audioMix = nil
+        if isPlaying { player.rate = rate }
+        attachVoice(to: loaded)
+    }
+
+    private func dropUpcoming() {
+        if let upcoming { player.remove(upcoming.item) }
+        upcoming = nil
+    }
+
+    /// Opens the next file shortly before this one ends, so there's no pause between them.
+    private func prepareUpcoming() {
+        let next = currentTrackIndex + 1
+        guard upcoming == nil, isPlaying, let loaded, tracks.indices.contains(next),
+              tracks[currentTrackIndex].end - position < 40 * Double(max(1, rate)),
+              tracks[currentTrackIndex].end - position > 1,
+              // The sleep timer stops at the end of this file.
+              (sleepChapterEnd ?? .infinity) > tracks[currentTrackIndex].end + 0.5 else { return }
+        let item = makeItem(for: tracks[next], mime: tracks[next].mimeType)
+        guard player.canInsert(item, after: loaded) else { return }
+        player.insert(item, after: loaded)
+        upcoming = (next, item)
+    }
+
+    /// Watches a file for its end and for failures.
+    private func observe(_ item: AVPlayerItem, index: Int) {
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             Task { @MainActor in self?.itemFailed(item, index: index) }
@@ -346,8 +425,34 @@ final class PlayerEngine {
             guard let failed = note.object as? AVPlayerItem else { return }
             MainActor.assumeIsolated { self?.itemFailed(failed, index: index) }
         }
+    }
 
-        player.replaceCurrentItem(with: item)
+    private func loadItem(at index: Int, localTime: TimeInterval, autoplay: Bool) {
+        guard tracks.indices.contains(index) else { return }
+        wantsPlay = autoplay
+        needsReload = false
+        itemStarted = false
+        let seek = seekState.begin()
+        player.pause()
+        let track = tracks[index]
+        let item = makeItem(for: track, mime: skipMimeHint ? nil : track.mimeType)
+        let url = source(of: track)
+        watchdog?.cancel()
+        if autoplay, !url.isFileURL {
+            watchdog = Task { [weak self, player] in
+                let problem = await StreamWatchdog.watch(player, item: item, url: url) { [weak self] in
+                    self?.loaded === item && self?.wantsPlay == true
+                }
+                guard let self, let problem else { return }
+                self.isBuffering = false
+                self.onError?(problem)
+            }
+        }
+        observe(item, index: index)
+        upcoming = nil
+        player.removeAllItems()
+        player.insert(item, after: nil)
+        loaded = item
         currentTrackIndex = index
         isBuffering = true
         let token = generation
@@ -357,12 +462,12 @@ final class PlayerEngine {
                     to: CMTime(seconds: localTime, preferredTimescale: 1000),
                     toleranceBefore: .zero, toleranceAfter: .zero
                 )
-                if finished { self.endSeek(seek) }
+                if finished { self.seekState.end(seek) }
             } else {
-                self.endSeek(seek)
+                self.seekState.end(seek)
             }
             // Paused, stopped or moved on while this file was opening: don't start it.
-            guard token == self.generation, self.player.currentItem === item, self.wantsPlay else { return }
+            guard token == self.generation, self.loaded === item, self.wantsPlay else { return }
             if !self.isPlaying || self.player.timeControlStatus == .paused { self.startPlayback() }
         }
     }
@@ -383,7 +488,7 @@ final class PlayerEngine {
     private func loadSingleFileChapters(trackID: String) async {
         let token = generation
         guard let track = tracks.first else { return }
-        let found = await Self.chapters(trackID: trackID, server: server, url: track.url, mime: track.mimeType)
+        let found = await Self.chapters(trackID: trackID, server: server, url: source(of: track), mime: track.mimeType, partKey: track.partKey)
         guard token == generation, found.count > 1 else { return }
         chapters = found.clamped(to: duration)
         if sleepMode == .endOfChapter { sleepChapterEnd = currentChapter?.end }
@@ -394,8 +499,16 @@ final class PlayerEngine {
     nonisolated private static let chapterCache = NSCache<NSString, ChapterBox>()
 
     /// Chapters of a single-file book. Titles come from the file itself first, then Plex's list, then AVFoundation.
-    nonisolated static func chapters(trackID: String, server: PlexServer?, url: URL, mime: String?) async -> [Chapter] {
-        if let hit = chapterCache.object(forKey: trackID as NSString) { return hit.list }
+    nonisolated static func chapters(trackID: String, server: PlexServer?, url: URL, mime: String?, partKey: String?, reread: Bool = false) async -> [Chapter] {
+        // The part's address changes when the file on the server is replaced.
+        let saved = [server?.machineIdentifier ?? "", trackID, partKey ?? ""].joined(separator: "-")
+        if !reread {
+            if let hit = chapterCache.object(forKey: saved as NSString) { return hit.list }
+            if let kept = ChapterCache.load(saved), kept.count > 1 {
+                chapterCache.setObject(ChapterBox(kept), forKey: saved as NSString)
+                return kept
+            }
+        }
         var found = await MP4Chapters.read(url: url)
         if found.count < 2, let server, let meta = try? await server.cachedList(
             "/library/metadata/\(trackID)", [("includeChapters", "1")], suffix: "chapters-\(trackID)"
@@ -412,7 +525,10 @@ final class PlayerEngine {
             }
         }
         if found.count < 2 { found = await embeddedChapters(url: url, mimeType: mime) }
-        if found.count > 1 { chapterCache.setObject(ChapterBox(found), forKey: trackID as NSString) }
+        if found.count > 1 {
+            chapterCache.setObject(ChapterBox(found), forKey: saved as NSString)
+            ChapterCache.save(found, saved)
+        }
         return found
     }
 
@@ -457,10 +573,10 @@ final class PlayerEngine {
         try? AVAudioSession.sharedInstance().setActive(true)
         if atEnd {
             pausedAt = nil
-            seek(to: 0, play: true)
+            seek(to: 0, play: true, isJump: false)
             return
         }
-        if needsReload || player.currentItem == nil || player.currentItem?.status == .failed {
+        if needsReload || loaded == nil || loaded?.status == .failed {
             pausedAt = nil
             failureCount = 0
             loadItem(at: currentTrackIndex, localTime: max(0, position - tracks[currentTrackIndex].start), autoplay: true)
@@ -471,7 +587,7 @@ final class PlayerEngine {
             let rewind: TimeInterval = gap > 3600 ? 30 : gap > 600 ? 20 : gap > 60 ? 10 : gap > 10 ? 3 : 0
             self.pausedAt = nil
             if rewind > 0 {
-                seek(to: position - rewind, play: true)
+                seek(to: position - rewind, play: true, isJump: false)
                 return
             }
         }
@@ -520,30 +636,60 @@ final class PlayerEngine {
         pausedAt = Date()
         syncProgress(state: "paused")
         updateNowPlaying()
+        onPaused?()
     }
 
     func togglePlayPause() {
         isPlaying ? pause() : play()
     }
 
-    func seek(to target: TimeInterval, play shouldPlay: Bool? = nil) {
+    /// Remembers the place before a jump. Several skips in a row count as one.
+    private func rememberJump(from origin: TimeInterval, to target: TimeInterval) {
+        let start = jumpOrigin ?? origin
+        jumpOrigin = abs(target - start) > 20 ? start : nil
+        jumpClear?.cancel()
+        jumpClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { self?.jumpOrigin = nil }
+        }
+    }
+
+    /// Goes back to where you were before the last jump.
+    func undoJump() {
+        guard let origin = jumpOrigin else { return }
+        jumpClear?.cancel()
+        jumpOrigin = nil
+        seek(to: origin, isJump: false)
+    }
+
+    /// The same book was listened to on the watch meanwhile: carry on from there next time.
+    func moveSilently(to target: TimeInterval) {
+        guard !isPlaying, !tracks.isEmpty else { return }
+        pausedAt = nil
+        atEnd = false
+        seek(to: target, play: false, isJump: false)
+    }
+
+    func seek(to target: TimeInterval, play shouldPlay: Bool? = nil, isJump: Bool = true) {
         guard !tracks.isEmpty else { return }
+        if isJump, !atEnd { rememberJump(from: position, to: min(max(0, target), duration)) }
         let playAfter = shouldPlay ?? isPlaying
         let clamped = min(max(0, target), max(0, duration - 0.5))
         let index = trackIndex(for: clamped)
         let local = clamped - tracks[index].start
         atEnd = false
         position = clamped
-        if index != currentTrackIndex || player.currentItem == nil || needsReload || player.currentItem?.status == .failed {
+        if index != currentTrackIndex || loaded == nil || needsReload || loaded?.status == .failed {
             // A book that is still opening counts as playing.
             loadItem(at: index, localTime: local, autoplay: shouldPlay ?? (isPlaying || wantsPlay))
         } else {
-            let token = beginSeek()
+            if local < tracks[index].duration - 60 { dropUpcoming() }
+            let token = seekState.begin()
             player.seek(
                 to: CMTime(seconds: local, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero
             ) { [weak self] finished in
                 guard finished else { return }
-                Task { @MainActor in self?.endSeek(token) }
+                Task { @MainActor in self?.seekState.end(token) }
             }
             if playAfter && !isPlaying { startPlayback() }
         }
@@ -579,10 +725,23 @@ final class PlayerEngine {
 
     func setRate(_ newRate: Float) {
         rate = newRate
-        UserDefaults.standard.set(Double(newRate), forKey: "player.rate")
+        if hasOwnRate { Self.bookRates[progressKey] = Double(newRate) }
+        else { UserDefaults.standard.set(Double(newRate), forKey: "player.rate") }
         player.defaultRate = newRate
         if isPlaying { player.rate = newRate }
         updateNowPlaying()
+    }
+
+    /// Gives this book a speed of its own, or lets it follow the general speed again.
+    func setOwnRate(_ own: Bool) {
+        guard book != nil, own != hasOwnRate else { return }
+        hasOwnRate = own
+        if own {
+            Self.bookRates[progressKey] = Double(rate)
+        } else {
+            Self.bookRates[progressKey] = nil
+            setRate(Self.generalRate)
+        }
     }
 
     func setSleepTimer(_ mode: SleepTimerMode?) {
@@ -684,7 +843,11 @@ final class PlayerEngine {
         resumeAfterInterruption = false
         pausedAt = nil
         player.pause()
-        player.replaceCurrentItem(with: nil)
+        upcoming = nil
+        player.removeAllItems()
+        loaded = nil
+        jumpOrigin = nil
+        jumpClear?.cancel()
         book = nil
         tracks = []
         chapters = []
@@ -697,23 +860,21 @@ final class PlayerEngine {
     // MARK: - Periodic work
 
     private func tick() {
-        guard let item = player.currentItem, tracks.indices.contains(currentTrackIndex) else { return }
+        // The queue may have moved on a moment before this hears about it.
+        guard let item = loaded, player.currentItem === item || item.status == .failed, tracks.indices.contains(currentTrackIndex) else { return }
         // The stream broke off and is being reopened: its clock can't be trusted.
         guard item.status != .failed else { checkSleepTimer(); return }
         let status = player.timeControlStatus
         let buffering = status == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }
-        if seekPending {
-            // Arrived (or, as a safety net, the seek never reported back): trust the player's time again.
-            let arrived = abs(tracks[currentTrackIndex].start + player.currentTime().seconds - position) < 3
-            guard status == .playing, arrived || Date().timeIntervalSince(seekStarted) > 5 else {
-                checkSleepTimer()
-                return
-            }
-            seekPending = false
-        }
         let previousPosition = position
         let local = player.currentTime().seconds
+        guard seekState.isSettled(
+            playerTime: tracks[currentTrackIndex].start + local, target: position, isPlaying: status == .playing
+        ) else {
+            checkSleepTimer()
+            return
+        }
         if local.isFinite {
             let now = tracks[currentTrackIndex].start + max(0, local)
             if now != position { position = now }
@@ -722,7 +883,12 @@ final class PlayerEngine {
         let moved = position - previousPosition
         if isPlaying, !buffering, moved > 0, moved < 3 { stats?.add(moved, bookKey: progressKey, position: position) }
         checkSleepTimer()
+        prepareUpcoming()
         if isPlaying, Date().timeIntervalSince(lastSync) > 15 { syncProgress(state: "playing") }
+        if !nearEndReported, isPlaying, let book, duration > 0, position / duration > 0.8 {
+            nearEndReported = true
+            onNearEnd?(book)
+        }
         if let index = currentChapterIndex, index != nowPlayingChapter {
             nowPlayingChapter = index
             updateNowPlaying()
@@ -748,18 +914,42 @@ final class PlayerEngine {
     private func trackDidEnd() {
         guard tracks.indices.contains(currentTrackIndex) else { return }
         let finished = tracks[currentTrackIndex]
-        if let server { Task { try? await server.scrobble(finished.id) } }
+        if let server, let book {
+            reports?.add(PlexReport(kind: .finished, machine: server.machineIdentifier, id: finished.id, book: book.id))
+        }
         if currentTrackIndex + 1 < tracks.count {
-            position = tracks[currentTrackIndex + 1].start
-            loadItem(at: currentTrackIndex + 1, localTime: 0, autoplay: true)
+            let next = currentTrackIndex + 1
+            let sleeps = sleepMode == .endOfChapter && (sleepChapterEnd ?? .infinity) <= finished.end + 0.5
+            if let ready = upcoming, ready.index == next, ready.item.status != .failed {
+                // Already playing: the queue moved on by itself.
+                upcoming = nil
+                loaded = ready.item
+                currentTrackIndex = next
+                position = tracks[next].start
+                seekState.reset()
+                itemStarted = false
+                skipMimeHint = false
+                observe(ready.item, index: next)
+                if sleeps { pause() } else if player.rate != rate { player.rate = rate }
+                updateNowPlaying()
+            } else {
+                position = tracks[next].start
+                loadItem(at: next, localTime: 0, autoplay: !sleeps)
+                if sleeps { pause() }
+            }
+            if sleeps { setSleepTimer(nil) }
         } else {
+            loaded = nil
+            let stoppedBySleep = sleepMode == .endOfChapter
             isPlaying = false
             wantsPlay = false
             atEnd = true
             position = duration
             stats?.flush()
-            if sleepMode != nil { setSleepTimer(nil) }
             progressStore?.update(progressKey, position: duration, duration: duration, finished: true)
+            // The next book of a series carries on with a minutes timer; it takes it over when it starts.
+            let continues = !stoppedBySleep && book.map { onBookEnded?($0) ?? false } == true
+            if !continues { setSleepTimer(nil) }
             updateNowPlaying()
         }
     }
@@ -769,10 +959,15 @@ final class PlayerEngine {
         lastSync = Date()
         stats?.flush()
         progressStore?.update(progressKey, position: position, duration: duration, finished: atEnd)
-        guard let server else { return }
+        guard let server, let reports, let book else { return }
         let track = tracks[currentTrackIndex]
         let local = max(0, position - track.start)
-        Task { try? await server.timeline(ratingKey: track.id, state: state, time: local, duration: track.duration) }
+        reports.add(PlexReport(
+            kind: .progress, machine: server.machineIdentifier, id: track.id, book: book.id,
+            state: state, time: local, duration: track.duration
+        ))
+        // Pauses that were skipped put the lock screen's own clock behind.
+        if isPlaying, VoiceTap.skipsSilence { updateNowPlaying() }
     }
 
     private func trackIndex(for time: TimeInterval) -> Int {
@@ -789,17 +984,19 @@ final class PlayerEngine {
             return
         }
         defer { refreshLiveActivity() }
+        // The bar covers the chapter, so it can be used to find a spot; or the whole book, if chosen in Settings.
+        let chapter = Self.lockScreenShowsChapter && chapters.count > 1 ? currentChapter : nil
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: book.author,
             MPMediaItemPropertyAlbumTitle: currentChapter?.title ?? book.title,
-            MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPMediaItemPropertyPlaybackDuration: chapter?.duration ?? duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, position - (chapter?.start ?? 0)),
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
-        if let index = currentChapterIndex {
+        if chapter == nil, let index = currentChapterIndex {
             info[MPNowPlayingInfoPropertyChapterNumber] = index
             info[MPNowPlayingInfoPropertyChapterCount] = chapters.count
         }
@@ -808,6 +1005,9 @@ final class PlayerEngine {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
+
+    /// A lock screen setting was changed.
+    func lockScreenSettingChanged() { updateNowPlaying() }
 
     func refreshRemoteSkipIntervals() {
         let center = MPRemoteCommandCenter.shared()
@@ -843,7 +1043,11 @@ final class PlayerEngine {
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let time = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
-            MainActor.assumeIsolated { if self?.isActive == true { self?.seek(to: time) } }
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                let chapter = Self.lockScreenShowsChapter && self.chapters.count > 1 ? self.currentChapter : nil
+                self.seek(to: (chapter?.start ?? 0) + time)
+            }
             return .success
         }
         center.changePlaybackRateCommand.supportedPlaybackRates = [0.75, 1, 1.25, 1.5, 1.75, 2].map { NSNumber(value: $0) }
@@ -853,43 +1057,35 @@ final class PlayerEngine {
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { if self?.isActive == true { self?.nextChapter() } }
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                if Self.headphonesSkipChapters { self.nextChapter() } else { self.skipForward() }
+            }
             return .success
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { if self?.isActive == true { self?.previousChapter() } }
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                if Self.headphonesSkipChapters { self.previousChapter() } else { self.skipBackward() }
+            }
             return .success
         }
     }
 
     private func observeAudioSession() {
-        let center = NotificationCenter.default
-        _ = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
-            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:))
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                switch type {
-                case .began?:
-                    if self.isPlaying {
-                        self.pause()
-                        self.resumeAfterInterruption = true
-                    }
-                case .ended?:
-                    // Only pick up again if it was playing when the call or alarm came in.
-                    if options?.contains(.shouldResume) == true, self.isActive, self.resumeAfterInterruption { self.play() }
-                    self.resumeAfterInterruption = false
-                default:
-                    break
-                }
-            }
+        audioEvents.onInterrupted = { [weak self] in
+            guard let self, self.isPlaying else { return }
+            self.pause()
+            self.resumeAfterInterruption = true
         }
-        _ = center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
-            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-            guard reason == .oldDeviceUnavailable else { return }
-            MainActor.assumeIsolated {
-                if self?.isPlaying == true { self?.pause() }
-            }
+        audioEvents.onInterruptionEnded = { [weak self] mayResume in
+            guard let self else { return }
+            // Only pick up again if it was playing when the call or alarm came in.
+            if mayResume, self.isActive, self.resumeAfterInterruption { self.play() }
+            self.resumeAfterInterruption = false
+        }
+        audioEvents.onHeadphonesRemoved = { [weak self] in
+            if self?.isPlaying == true { self?.pause() }
         }
     }
 }

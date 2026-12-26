@@ -21,7 +21,15 @@ enum PlexIdentity {
     static let device = "Apple TV"
     #else
     static let platform = "iOS"
-    static let device = "iPhone"
+    static let device = isPad ? "iPad" : "iPhone"
+
+    private static var isPad: Bool {
+        var size = 0
+        sysctlbyname("hw.machine", nil, &size, nil, 0)
+        var machine = [CChar](repeating: 0, count: max(1, size))
+        sysctlbyname("hw.machine", &machine, &size, nil, 0)
+        return String(cString: machine).hasPrefix("iPad")
+    }
     #endif
 
     static var headers: [String: String] {

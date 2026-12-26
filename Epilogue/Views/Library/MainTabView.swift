@@ -4,13 +4,24 @@ enum AppTab: Hashable {
     case home, library, authors, series, settings
 }
 
+/// Tabs on the iPhone; on the iPad (when it has the room) a menu, the page and the player side by side.
 struct MainTabView: View {
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad, width == .regular { PadMainView() } else { PhoneTabView() }
+    }
+}
+
+private struct PhoneTabView: View {
+    @Environment(AppModel.self) private var model
     @State private var tab: AppTab = .home
+    @State private var homePath = NavigationPath()
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
-                NavigationStack { HomeView().withRoutes() }
+                NavigationStack(path: $homePath) { HomeView().withRoutes() }
             }
             Tab("Books", systemImage: "books.vertical", value: AppTab.library) {
                 NavigationStack { LibraryView().withRoutes() }
@@ -26,6 +37,13 @@ struct MainTabView: View {
             }
         }
         .playerChrome()
+        // A book found with the iPhone's search.
+        .onChange(of: model.requestedBookID, initial: true) {
+            guard let id = model.requestedBookID else { return }
+            model.requestedBookID = nil
+            tab = .home
+            homePath = NavigationPath([Route.book(id)])
+        }
     }
 }
 
@@ -157,9 +175,9 @@ struct BookContextMenu: ViewModifier {
                     Label("Download", systemImage: "arrow.down.circle")
                 }
             }
-            Button { model.home.toggleReadingList(book.id) } label: {
-                Label(model.home.isInReadingList(book.id) ? "Remove from Reading List" : "Add to Reading List",
-                      systemImage: model.home.isInReadingList(book.id) ? "bookmark.slash" : "bookmark")
+            Button { model.home.toggleReadingList(model.key(book.id)) } label: {
+                Label(model.home.isInReadingList(model.key(book.id)) ? "Remove from Reading List" : "Add to Reading List",
+                      systemImage: model.home.isInReadingList(model.key(book.id)) ? "bookmark.slash" : "bookmark")
             }
             if model.isFinished(book) {
                 Button { Task { await model.setFinished(book, finished: false) } } label: {

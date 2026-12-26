@@ -342,12 +342,7 @@ struct HomeSearchResults: View {
 
     var body: some View {
         let text = query.trimmingCharacters(in: .whitespaces)
-        let books = model.books.filter { book in
-            // "Standard" matching also finds Müller when you type muller.
-            [book.title, book.author, book.series ?? "", book.subtitle ?? ""].contains { $0.localizedStandardContains(text) }
-                || book.narrators.contains { $0.localizedStandardContains(text) }
-                || book.tags.contains { $0.localizedStandardContains(text) }
-        }
+        let books = model.books.filter { $0.matches(text) }
         let authors = model.authors.filter { $0.name.localizedStandardContains(text) }
         List {
             if !authors.isEmpty {

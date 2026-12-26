@@ -11,7 +11,13 @@ final class MusicEngine {
     private(set) var queue: [QueueEntry] = []
     private(set) var index = 0
     private(set) var position: TimeInterval = 0
-    private(set) var isPlaying = false
+    private(set) var isPlaying = false {
+        didSet {
+            guard isPlaying != oldValue else { return }
+            if !isPlaying, isBuffering { isBuffering = false }
+            updateTimer()
+        }
+    }
     private(set) var isBuffering = false
     private(set) var shuffle: Bool
     private(set) var repeatMode: RepeatMode
@@ -46,10 +52,8 @@ final class MusicEngine {
     @ObservationIgnored private var playedSinceLoad: TimeInterval = 0
     @ObservationIgnored private var artworkThumb: String?
     @ObservationIgnored private var resumeAfterInterruption = false
-    // While a seek is under way the player still reports the old time (or 0), so `position` keeps the target.
-    @ObservationIgnored private var seekToken = 0
-    @ObservationIgnored private var seekPending = false
-    @ObservationIgnored private var seekStarted = Date.distantPast
+    @ObservationIgnored private var seekState = SeekState()
+    @ObservationIgnored private let audioEvents = AudioSessionEvents()
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var queueUpdated: Date?
     @ObservationIgnored private var restoring = false
@@ -68,6 +72,13 @@ final class MusicEngine {
         configureRemoteCommands()
         observeNotifications()
         if let saved = AppFiles.load(MusicQueueSnapshot.self, from: Self.queueFile) { restore(saved) }
+    }
+
+    /// Only runs while there is something to follow.
+    private func updateTimer() {
+        tickTimer?.invalidate()
+        tickTimer = nil
+        guard isPlaying else { return }
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -171,7 +182,7 @@ final class MusicEngine {
         nextIndex = nil
         isPlaying = false
         isBuffering = false
-        seekPending = false
+        seekState.reset()
         resumeAfterInterruption = false
         watchdog?.cancel()
         position = 0
@@ -239,18 +250,12 @@ final class MusicEngine {
     }
 
     private func seekPlayer(to target: TimeInterval) {
-        seekToken += 1
-        seekPending = true
-        seekStarted = Date()
-        let token = seekToken
+        let token = seekState.begin()
         player.seek(
             to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero
         ) { [weak self] finished in
             guard finished else { return }
-            Task { @MainActor in
-                guard let self, self.seekToken == token else { return }
-                self.seekPending = false
-            }
+            Task { @MainActor in self?.seekState.end(token) }
         }
     }
 
@@ -301,7 +306,7 @@ final class MusicEngine {
         currentItem = nil
         nextItem = nil
         nextIndex = nil
-        seekPending = false
+        seekState.reset()
         playedSinceLoad = 0
         position = max(0, startAt)
         watchdog?.cancel()
@@ -331,14 +336,11 @@ final class MusicEngine {
         isPlaying = autoplay
         trackDidStart(track)
         if autoplay, let streamURL = PlexStreamLoader.realURL(of: item.asset), !streamURL.isFileURL {
-            watchdog = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled, let self, self.currentItem === item, self.isPlaying,
-                      self.player.timeControlStatus != .playing, item.status != .failed else { return }
-                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "none"
-                let check = await PlexHTTP.probe(streamURL)
-                guard self.currentItem === item, self.isPlaying, self.player.timeControlStatus != .playing else { return }
-                self.model.errorMessage = "Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason)."
+            watchdog = Task { [weak self, player] in
+                let problem = await StreamWatchdog.watch(player, item: item, url: streamURL) { [weak self] in
+                    self?.currentItem === item && self?.isPlaying == true
+                }
+                if let self, let problem { self.model.errorMessage = problem }
             }
         }
     }
@@ -403,7 +405,7 @@ final class MusicEngine {
         currentItem = item
         nextItem = nil
         nextIndex = nil
-        seekPending = false
+        seekState.reset()
         position = 0
         startedAt = Date()
         if let track = current { player.volume = volume(for: track) }
@@ -527,25 +529,19 @@ final class MusicEngine {
         let status = player.timeControlStatus
         let buffering = status == .waitingToPlayAtSpecifiedRate && isPlaying
         if isBuffering != buffering { isBuffering = buffering }
-        if seekPending, status == .playing {
-            // Arrived (or, as a safety net, the seek never reported back): trust the player's time again.
-            let arrived = abs(player.currentTime().seconds - position) < 3
-            if arrived || Date().timeIntervalSince(seekStarted) > 5 { seekPending = false }
-        }
-        if !seekPending {
-            let time = player.currentTime().seconds
-            if time.isFinite, time != position { position = time }
-        }
+        let time = player.currentTime().seconds
+        let settled = seekState.isSettled(playerTime: time, target: position, isPlaying: status == .playing)
+        if settled, time.isFinite, time != position { position = time }
         guard isPlaying else { return }
         syncCounter += 0.5
         if syncCounter >= 30 { syncCounter = 0; queueChanged() }
         if status == .playing {
             listened += 0.5
-            model.stats.add(0.5, bookKey: "music:listening")
+            model.stats.add(0.5, bookKey: StatsStore.musicKey)
             playedSinceLoad += 0.5
             if playedSinceLoad > 10 { failuresInARow = 0; retriedTrackID = nil }
         }
-        guard !seekPending else { return }
+        guard settled else { return }
         let fade = min(Self.crossfadeSeconds, duration / 3)
         if fade > 0, !fading, nextOnIdle, nextItem != nil, duration > 0, duration - position <= fade, position > 1 {
             beginCrossfade(length: fade)
@@ -685,7 +681,7 @@ final class MusicEngine {
         UserDefaults.standard.set(shuffle, forKey: "music.shuffle")
         UserDefaults.standard.set(repeatMode.rawValue, forKey: "music.repeat")
         queueUpdated = snapshot.updated
-        seekPending = false
+        seekState.reset()
         lyrics = nil
         artwork = nil
         artworkThumb = nil
@@ -780,32 +776,19 @@ final class MusicEngine {
             guard let item = note.object as? AVPlayerItem else { return }
             MainActor.assumeIsolated { self?.itemDidFail(item) }
         }
-        _ = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
-            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:))
-            MainActor.assumeIsolated {
-                guard let self, self.isActive else { return }
-                switch type {
-                case .began?:
-                    if self.isPlaying {
-                        self.pause()
-                        self.resumeAfterInterruption = true
-                    }
-                case .ended?:
-                    // Only pick up again if it was playing when the call or alarm came in.
-                    if options?.contains(.shouldResume) == true, self.resumeAfterInterruption { self.play() }
-                    self.resumeAfterInterruption = false
-                default:
-                    break
-                }
-            }
+        audioEvents.onInterrupted = { [weak self] in
+            guard let self, self.isActive, self.isPlaying else { return }
+            self.pause()
+            self.resumeAfterInterruption = true
         }
-        _ = center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
-            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-            guard reason == .oldDeviceUnavailable else { return }
-            MainActor.assumeIsolated {
-                if self?.isActive == true, self?.isPlaying == true { self?.pause() }
-            }
+        audioEvents.onInterruptionEnded = { [weak self] mayResume in
+            guard let self, self.isActive else { return }
+            // Only pick up again if it was playing when the call or alarm came in.
+            if mayResume, self.resumeAfterInterruption { self.play() }
+            self.resumeAfterInterruption = false
+        }
+        audioEvents.onHeadphonesRemoved = { [weak self] in
+            if self?.isActive == true, self?.isPlaying == true { self?.pause() }
         }
     }
 }

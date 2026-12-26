@@ -179,6 +179,9 @@ struct MetadataEditorView: View {
     private func save() async {
         saving = true
         defer { saving = false }
+        // A narrator or tag that was typed but not confirmed yet is added when its field lets go of the keyboard.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        try? await Task.sleep(for: .milliseconds(150))
         do {
             try await model.saveBook(book, draft: draft, coverData: newCoverData, trackTitles: trackTitles, tracks: tracks)
             dismiss()

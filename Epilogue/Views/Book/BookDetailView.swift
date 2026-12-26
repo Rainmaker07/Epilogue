@@ -9,6 +9,7 @@ struct BookDetailView: View {
     @State private var showEditor = false
     @State private var summaryExpanded = false
     @State private var showAllTracks = false
+    @State private var isWide = false
     @State private var chapterTab = ChapterTab.chapters
     @State private var chaptersSearching = false
     /// The file whose chapters were already looked for, so a file without any isn't read again and again.
@@ -25,31 +26,24 @@ struct BookDetailView: View {
     }
 
     private func content(_ book: Book) -> some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                header(book)
-                actions(book)
-                statTiles(book)
-                if let summary = book.summary.nonEmpty { about(summary) }
-                Picker("Section", selection: $chapterTab) {
-                    ForEach(ChapterTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        Group {
+            if isWide {
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView { about(book).padding(.bottom, 32) }.frame(maxWidth: 400)
+                    ScrollView { sections(book).padding(.vertical, 20) }
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 20)
-                switch chapterTab {
-                case .chapters:
-                    if tracks.count == 1, fileChapters.count > 1 { chapterList(book) }
-                    else if !tracks.isEmpty { trackList(book) }
-                case .bookmarks: bookmarkList(book)
-                case .history: historyList(book)
-                case .details: details(book)
-                }
-                if let notes = book.overlay.notes?.nonEmpty {
-                    sectionCard("Notes") { Text(notes).frame(maxWidth: .infinity, alignment: .leading) }
+            } else {
+                ScrollView {
+                    VStack(spacing: 26) {
+                        about(book)
+                        sections(book)
+                    }
+                    .padding(.bottom, 32)
                 }
             }
-            .padding(.bottom, 32)
         }
+        // An iPad held sideways has room for the chapters next to the book.
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 780 && $0.size.width > $0.size.height } action: { isWide = $0 }
         .background(alignment: .top) {
             CoverView(url: model.imageURL(book.thumb, size: 300), cornerRadius: 0)
                 .frame(height: 520)
@@ -66,12 +60,13 @@ struct BookDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { showEditor = true } label: { Label("Edit Metadata", systemImage: "pencil") }
+                    BookmarkShareButton(book: book)
                     Button {
                         Task { await player.start(book, model: model, from: 0) }
                     } label: { Label("Play from Beginning", systemImage: "backward.end") }
-                    Button { model.home.toggleReadingList(book.id) } label: {
-                        Label(model.home.isInReadingList(book.id) ? "Remove from Reading List" : "Add to Reading List",
-                              systemImage: model.home.isInReadingList(book.id) ? "bookmark.slash" : "bookmark")
+                    Button { model.home.toggleReadingList(model.key(book.id)) } label: {
+                        Label(model.home.isInReadingList(model.key(book.id)) ? "Remove from Reading List" : "Add to Reading List",
+                              systemImage: model.home.isInReadingList(model.key(book.id)) ? "bookmark.slash" : "bookmark")
                     }
                     if model.isFinished(book) {
                         Button { Task { await model.setFinished(book, finished: false) } } label: {
@@ -85,6 +80,7 @@ struct BookDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                 }
+                .accessibilityLabel("More")
             }
         }
         .sheet(isPresented: $showEditor, onDismiss: { Task { await loadTracks(book) } }) {
@@ -99,18 +95,47 @@ struct BookDetailView: View {
         .refreshable {
             chaptersChecked = nil
             await model.reloadBook(book.id)
-            await loadTracks(book)
+            await loadTracks(book, reread: true)
         }
     }
 
-    private func loadTracks(_ book: Book, preferCache: Bool = false) async {
+    private func about(_ book: Book) -> some View {
+        VStack(spacing: 22) {
+            header(book)
+            actions(book)
+            if let summary = book.summary.nonEmpty { about(summary) }
+        }
+    }
+
+    private func sections(_ book: Book) -> some View {
+        VStack(spacing: 22) {
+            Picker("Section", selection: $chapterTab) {
+                ForEach(ChapterTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 20)
+            switch chapterTab {
+            case .chapters:
+                if tracks.count == 1, fileChapters.count > 1 { chapterList(book) }
+                else if !tracks.isEmpty { trackList(book) }
+            case .bookmarks: bookmarkList(book)
+            case .history: historyList(book)
+            case .details: details(book)
+            }
+            if let notes = book.overlay.notes?.nonEmpty {
+                sectionCard("Notes") { Text(notes).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+        }
+    }
+
+    private func loadTracks(_ book: Book, preferCache: Bool = false, reread: Bool = false) async {
         if let loaded = try? await model.tracks(for: book, preferCache: preferCache), loaded != tracks { tracks = loaded }
-        if tracks.count == 1, fileChapters.isEmpty, let track = tracks.first, chaptersChecked != track.ratingKey, let part = track.part, let server = model.server {
+        if tracks.count == 1, fileChapters.isEmpty || reread, let track = tracks.first, chaptersChecked != track.ratingKey, let part = track.part, let server = model.server {
             chaptersSearching = true
             defer { chaptersSearching = false }
             let url = model.downloads.localURL(bookKey: model.key(book.id), trackID: track.ratingKey) ?? server.streamURL(partKey: part.key)
             let mime = PlayerEngine.mimeType(container: part.container ?? track.media.first?.container, file: part.file)
-            let found = await PlayerEngine.chapters(trackID: track.ratingKey, server: server, url: url, mime: mime)
+            let found = await PlayerEngine.chapters(trackID: track.ratingKey, server: server, url: url, mime: mime, partKey: part.key, reread: reread)
             guard !Task.isCancelled else { return }
             chaptersChecked = track.ratingKey
             if found.count > 1 { fileChapters = found.clamped(to: track.seconds) }
@@ -246,43 +271,21 @@ struct BookDetailView: View {
         }
     }
 
-    private func statTiles(_ book: Book) -> some View {
-        let total = totalDuration
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                if let year = book.displayYear {
-                    tile("Published", year, book.releaseDate.flatMap(Self.shortDate))
-                }
-                if let total {
-                    let minutes = Int(total / 60)
-                    tile("Length", "\(minutes / 60) hrs", "\(minutes % 60) min")
-                }
-                if let publisher = book.publisher?.nonEmpty { tile("Publisher", publisher, nil, wide: true) }
-                if let language = book.language { tile("Language", language, nil) }
-                if let added = book.addedAt { tile("Added", String(Calendar.current.component(.year, from: added)), added.formatted(.dateTime.day().month(.abbreviated))) }
-            }
-            .padding(.horizontal, 16)
-        }
+    /// "24h 38m • 1851 • 135 chapters"
+    private func facts(_ book: Book) -> String {
+        let count = fileChapters.count > 1 ? fileChapters.count : tracks.count
+        return [
+            totalDuration.map { TimeFormat.duration($0) },
+            book.displayYear,
+            count > 1 ? "\(count) chapters" : nil,
+        ].compactMap { $0 }.joined(separator: " \u{2022} ")
     }
 
-    private static func shortDate(_ iso: String) -> String? {
+    private static func longDate(_ iso: String) -> String? {
         // Plex dates are days in UTC; showing them in local time could be a day off.
-        var style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        var style = Date.FormatStyle.dateTime.day().month(.wide).year()
         style.timeZone = .gmt
         return TimeFormat.plexDay.date(from: iso).map { $0.formatted(style) }
-    }
-
-    private func tile(_ label: String, _ big: String, _ small: String?, wide: Bool = false) -> some View {
-        VStack(spacing: 6) {
-            Text(label).font(.ui(.subheadline, .medium)).foregroundStyle(.secondary)
-            Text(big)
-                .font(.display(wide ? .title2 : .largeTitle, .bold))
-                .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
-            if let small { Text(small).font(.ui(.subheadline)).foregroundStyle(.secondary) }
-        }
-        .frame(width: wide ? 190 : 140, height: 120)
-        .padding(.horizontal, 6)
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var totalDuration: TimeInterval? {
@@ -320,6 +323,9 @@ struct BookDetailView: View {
                     Text("Narrated by \(book.narrators.joined(separator: ", "))")
                         .font(.ui(.subheadline))
                         .foregroundStyle(.secondary)
+                }
+                if let line = facts(book).nonEmpty {
+                    Text(line).font(.ui(.subheadline)).foregroundStyle(.secondary)
                 }
                 if let series = book.series, let label = book.seriesLabel {
                     NavigationLink(value: Route.series(series)) {
@@ -391,7 +397,7 @@ struct BookDetailView: View {
                 .font(.ui(.body))
                 .lineLimit(summaryExpanded ? nil : 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(summaryExpanded ? "less" : "read more") {
+            Button(summaryExpanded ? "less" : "more") {
                 withAnimation(.smooth) { summaryExpanded.toggle() }
             }
             .font(.ui(.subheadline, .semibold))
@@ -456,7 +462,7 @@ struct BookDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                     if let duration = totalDuration { detailRow("Length", TimeFormat.duration(duration)) }
-                    if let date = book.releaseDate ?? book.displayYear { detailRow("Released", date) }
+                    if let date = book.releaseDate ?? book.displayYear { detailRow("Released", Self.longDate(date) ?? date) }
                     if let publisher = book.publisher?.nonEmpty { detailRow("Publisher", publisher) }
                     if let language = book.language { detailRow("Language", language) }
                     if let added = book.addedAt { detailRow("Added", added.formatted(date: .abbreviated, time: .omitted)) }
@@ -501,12 +507,13 @@ struct BookDetailView: View {
 struct DownloadButton: View {
     let book: Book
     @Environment(AppModel.self) private var model
+    @State private var confirmRemoval = false
 
     var body: some View {
         let key = model.key(book.id)
         Button {
             switch model.downloads.state(for: key) {
-            case .downloaded: model.downloads.remove(key)
+            case .downloaded: confirmRemoval = true
             case .downloading: model.downloads.cancel(key)
             default: Task { await model.downloads.download(book, model: model) }
             }
@@ -530,7 +537,12 @@ struct DownloadButton: View {
             }
         }
         // No glass of its own: the navigation bar already draws the pill behind it.
-        .accessibilityLabel("Download")
+        .accessibilityLabel(model.downloads.state(for: key).actionName)
+        .confirmationDialog("Remove this download?", isPresented: $confirmRemoval, titleVisibility: .visible) {
+            Button("Remove Download", role: .destructive) { model.downloads.remove(key) }
+        } message: {
+            Text("The book stays in your library and can be downloaded again.")
+        }
     }
 }
 

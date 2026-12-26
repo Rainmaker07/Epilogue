@@ -197,11 +197,12 @@ struct MusicDownloadButton: View {
     let load: () async throws -> [PlexMetadata]
     @Environment(AppModel.self) private var model
     @AppStorage("music.downloadQuality") private var quality = 0
+    @State private var confirmRemoval = false
 
     var body: some View {
         Button {
             switch model.downloads.state(for: key) {
-            case .downloaded: model.downloads.remove(key)
+            case .downloaded: confirmRemoval = true
             case .downloading: model.downloads.cancel(key)
             default:
                 guard let server = model.server else { return }
@@ -233,6 +234,9 @@ struct MusicDownloadButton: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .controlSize(.large)
-        .accessibilityLabel("Download")
+        .accessibilityLabel(model.downloads.state(for: key).actionName)
+        .confirmationDialog("Remove this download?", isPresented: $confirmRemoval, titleVisibility: .visible) {
+            Button("Remove Download", role: .destructive) { model.downloads.remove(key) }
+        }
     }
 }

@@ -159,6 +159,15 @@ final class WatchBridge: NSObject {
             reply.cover = await cover(path)
             return reply
         }
+        if case .download(let id) = command {
+            reply.download = await download(id)
+            if reply.download == nil { reply.error = "Couldn't get this book. Is your Plex server reachable?" }
+            return reply
+        }
+        if case .position(let id) = command {
+            reply.position = position(id)
+            return reply
+        }
         reply.error = await perform(command)
         let state = makeState()
         lastSent = state
@@ -169,7 +178,7 @@ final class WatchBridge: NSObject {
     /// Returns a message when it couldn't be done.
     private func perform(_ command: WatchCommand) async -> String? {
         switch command {
-        case .refresh, .cover:
+        case .refresh, .cover, .download, .position:
             break
         case .play:
             if showsMusic { music.play() }
@@ -224,6 +233,65 @@ final class WatchBridge: NSObject {
         return nil
     }
 
+    // MARK: Books kept on the watch
+
+    private func download(_ id: String) async -> WatchDownload? {
+        guard let book = model.book(id), let server = model.server, let tracks = try? await model.tracks(for: book), !tracks.isEmpty else { return nil }
+        let files = tracks.compactMap { track -> WatchDownload.File? in
+            guard let part = track.part else { return nil }
+            let ext = URL(fileURLWithPath: part.file ?? "").pathExtension.nonEmpty ?? part.container ?? "m4b"
+            return WatchDownload.File(
+                id: track.ratingKey, url: server.streamURL(partKey: part.key).absoluteString,
+                name: "\(id)-\(track.ratingKey).\(ext)", duration: track.seconds
+            )
+        }
+        var chapters: [Chapter] = []
+        var start: TimeInterval = 0
+        for (index, track) in tracks.enumerated() {
+            chapters.append(Chapter(id: index, title: track.title.nonEmpty ?? "Part \(index + 1)", start: start, end: start + track.seconds))
+            start += track.seconds
+        }
+        if tracks.count == 1, let track = tracks.first, let part = track.part {
+            let url = model.downloads.localURL(bookKey: model.key(id), trackID: track.ratingKey) ?? server.streamURL(partKey: part.key)
+            let found = await PlayerEngine.chapters(
+                trackID: track.ratingKey, server: server, url: url,
+                mime: PlayerEngine.mimeType(container: part.container, file: part.file), partKey: part.key
+            ).clamped(to: track.seconds)
+            chapters = found.count > 1 ? found : []
+        }
+        return WatchDownload(
+            id: id, machine: server.machineIdentifier, title: book.title, author: book.author, cover: book.thumb,
+            duration: start, position: model.resumePosition(for: book, tracks: tracks), positionDate: Date(), files: files,
+            chapters: chapters.prefix(400).map { WatchChapter(title: String($0.title.prefix(60)), start: $0.start, end: $0.end) },
+            skipBack: Int(PlayerEngine.skipBackInterval), skipForward: Int(PlayerEngine.skipForwardInterval), rate: Double(PlayerEngine.generalRate)
+        )
+    }
+
+    private func position(_ id: String) -> WatchPosition? {
+        if player.book?.id == id, player.isPlaying { return WatchPosition(position: player.position, date: Date()) }
+        return model.progress.record(for: model.key(id)).map { WatchPosition(position: $0.finished ? 0 : $0.position, date: $0.updatedAt) }
+    }
+
+    /// Something was listened to on the watch alone: keep it here and pass it on to Plex.
+    fileprivate func listened(_ report: WatchListening) {
+        let key = "\(report.machine):\(report.bookID)"
+        if report.seconds > 0 {
+            model.stats.add(report.seconds, bookKey: key, position: report.position)
+            model.stats.flush()
+        }
+        // Listened to further on another device since then: that counts.
+        guard report.date > model.progress.record(for: key)?.updatedAt ?? .distantPast else { return }
+        model.progress.update(key, position: report.position, duration: report.duration, finished: report.finished, date: report.date)
+        if player.book?.id == report.bookID, !player.isPlaying { player.moveSilently(to: report.position) }
+        model.reports.add(PlexReport(
+            kind: .progress, machine: report.machine, id: report.fileID, book: report.bookID,
+            state: "stopped", time: report.fileTime, duration: report.fileDuration, date: report.date
+        ))
+        if report.finished {
+            model.reports.add(PlexReport(kind: .finished, machine: report.machine, id: report.bookID, book: report.bookID, date: report.date))
+        }
+    }
+
     private func cover(_ path: String) async -> Data? {
         guard let url = model.imageURL(path, size: 256),
               let image = await ImagePipeline.shared.image(for: url) else { return nil }
@@ -250,6 +318,11 @@ extension WatchBridge: WCSessionDelegate {
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         // The watch app was opened: send everything again.
         Task { @MainActor in self.lastSent = nil }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo info: [String: Any] = [:]) {
+        guard let data = info["listening"] as? Data, let report = WatchCoder.decode(WatchListening.self, data) else { return }
+        Task { @MainActor in self.listened(report) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void) {

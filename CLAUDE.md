@@ -17,10 +17,21 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-None.
+- Undo a jump: "Back to 3:12:40" after a big skip.
+- Speed in 0.05 steps, and a speed per book ("Only for this book").
+- Voice boost and skip silences (off by default).
+- Play next in series when a book ends (off by default).
+- Listening that couldn't reach Plex is kept and sent later, in order (`PlexReports`); saved chapter lists on disk; the next file is preloaded.
+- Search field in the Books tab.
+- Book page: one line of facts instead of tiles.
+- Stats split into audiobooks and music, daily and yearly goals, yearly overview.
+- Reading list per server; settings sorted into short pages.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
+
+## Tests
+`EpilogueTests` (XCTest, runs in the app on the simulator) covers resume position, progress sync, Plex reports, chapter reading and the sound maths. CI runs it after the builds; a failing test stops the build from reaching `main` and TestFlight. Add a test when changing any of those.
 
 ## Fonts
 Use `.font(.display(.title2, .bold))` for titles and large numbers and `.font(.ui(.subheadline))` for other text, never `.font(.subheadline)` or `design: .serif`, so the font setting reaches every screen (iOS and tvOS).

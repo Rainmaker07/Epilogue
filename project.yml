@@ -149,6 +149,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         WKApplication: true
+        WKBackgroundModes: [audio]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
         WKCompanionAppBundleIdentifier: $(EPILOGUE_BUNDLE_ID)
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -242,6 +246,17 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
+  EpilogueTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EpilogueTests
+    dependencies:
+      - target: Epilogue
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   EpilogueTV:
     build:
@@ -257,5 +272,8 @@ schemes:
         Epilogue: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [EpilogueTests]
     archive:
       config: Release

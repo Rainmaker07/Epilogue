@@ -1,0 +1,149 @@
+import XCTest
+@testable import Epilogue
+
+/// The parts where a mistake costs someone their place in a book.
+@MainActor
+final class ResumeTests: XCTestCase {
+    private func track(minutes: Int, viewed: Int? = nil, offset: Int? = nil, count: Int? = nil) throws -> PlexMetadata {
+        var json: [String: Any] = ["ratingKey": UUID().uuidString, "title": "Part", "duration": minutes * 60_000]
+        json["lastViewedAt"] = viewed
+        json["viewOffset"] = offset
+        json["viewCount"] = count
+        return try JSONDecoder().decode(PlexMetadata.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func record(_ position: TimeInterval, at seconds: TimeInterval, finished: Bool = false) -> ProgressRecord {
+        ProgressRecord(position: position, duration: 7200, updatedAt: Date(timeIntervalSince1970: seconds), finished: finished)
+    }
+
+    func testNewBookStartsAtTheBeginning() throws {
+        XCTAssertEqual(AppModel.resumePosition(tracks: [try track(minutes: 60)], record: nil), 0)
+    }
+
+    func testPlexPositionInTheSecondFile() throws {
+        let tracks = [try track(minutes: 60, viewed: 100, count: 1), try track(minutes: 60, viewed: 200, offset: 90_000)]
+        XCTAssertEqual(AppModel.resumePosition(tracks: tracks, record: nil), 3690)
+    }
+
+    func testFinishedFileMovesToTheNext() throws {
+        let tracks = [try track(minutes: 60, viewed: 100, count: 1), try track(minutes: 60)]
+        XCTAssertEqual(AppModel.resumePosition(tracks: tracks, record: nil), 3600)
+    }
+
+    func testTheNewestPositionWins() throws {
+        let tracks = [try track(minutes: 120, viewed: 200, offset: 90_000)]
+        XCTAssertEqual(AppModel.resumePosition(tracks: tracks, record: record(500, at: 300)), 500)
+        XCTAssertEqual(AppModel.resumePosition(tracks: tracks, record: record(500, at: 100)), 90)
+    }
+
+    func testFinishedBookStartsOver() throws {
+        let tracks = [try track(minutes: 120, viewed: 200, offset: 90_000)]
+        XCTAssertEqual(AppModel.resumePosition(tracks: tracks, record: record(7100, at: 300, finished: true)), 0)
+        XCTAssertEqual(AppModel.resumePosition(tracks: tracks, record: record(7198, at: 300)), 0)
+    }
+}
+
+@MainActor
+final class SyncTests: XCTestCase {
+    func testNewerProgressFromAnotherDeviceWins() throws {
+        let store = ProgressStore()
+        let key = "test:\(UUID().uuidString)"
+        defer { store.remove(key) }
+        store.update(key, position: 100, duration: 1000, date: Date(timeIntervalSince1970: 1000))
+        func remote(_ position: TimeInterval, _ date: TimeInterval) throws -> Data {
+            try JSONEncoder().encode([key: ProgressRecord(position: position, duration: 1000, updatedAt: Date(timeIntervalSince1970: date))])
+        }
+        XCTAssertFalse(store.merge(try remote(50, 900)))
+        XCTAssertEqual(store.record(for: key)?.position, 100)
+        XCTAssertTrue(store.merge(try remote(300, 1100)))
+        XCTAssertEqual(store.record(for: key)?.position, 300)
+    }
+
+    func testOnlyTheNewestPositionOfABookIsReported() {
+        func progress(_ id: String, _ book: String) -> PlexReport { PlexReport(kind: .progress, machine: "m", id: id, book: book) }
+        let finished = PlexReport(kind: .finished, machine: "m", id: "1", book: "a")
+        var list: [PlexReport] = []
+        for report in [progress("1", "a"), progress("9", "b"), finished, progress("2", "a")] { list = PlexReport.adding(report, to: list) }
+        XCTAssertEqual(list.map(\.id), ["9", "1", "2"])
+        XCTAssertEqual(list.map(\.kind), [.progress, .finished, .progress])
+    }
+
+    func testCloudDataSurvivesTheRoundTrip() {
+        let small = Data("hello".utf8), large = Data(String(repeating: "audiobook ", count: 20_000).utf8)
+        XCTAssertEqual(CloudCoder.pack(small), small)
+        XCTAssertLessThan(CloudCoder.pack(large).count, large.count / 10)
+        XCTAssertEqual(CloudCoder.unpack(CloudCoder.pack(large)), large)
+        XCTAssertEqual(CloudCoder.unpack(small), small)
+    }
+}
+
+final class ChapterTests: XCTestCase {
+    private func box(_ type: String, _ body: [UInt8]) -> [UInt8] { bytes(UInt32(body.count + 8)) + Array(type.utf8) + body }
+    private func bytes<T: FixedWidthInteger>(_ value: T) -> [UInt8] { withUnsafeBytes(of: value.bigEndian, Array.init) }
+
+    func testChaptersFromAnAudiobookFile() async throws {
+        let marks: [(UInt64, String)] = [(0, "Opening"), (90, "Kapitel für Zwei"), (600, "")]
+        var body: [UInt8] = [1, 0, 0, 0, 0, 0, 0, 0, UInt8(marks.count)]
+        for (seconds, title) in marks { body += bytes(seconds * 10_000_000) + [UInt8(title.utf8.count)] + Array(title.utf8) }
+        let file = box("ftyp", Array("M4B 0000".utf8)) + box("mdat", [UInt8](repeating: 0, count: 5000)) + box("moov", box("udta", box("chpl", body)))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4b")
+        try Data(file).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let chapters = await MP4Chapters.read(url: url).clamped(to: 700)
+        XCTAssertEqual(chapters.map(\.title), ["Opening", "Kapitel für Zwei", "Chapter 3"])
+        XCTAssertEqual(chapters.map(\.start), [0, 90, 600])
+        XCTAssertEqual(chapters.last?.end, 700)
+    }
+
+    func testAFileWithoutChapters() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4b")
+        try Data(box("ftyp", [0, 0, 0, 0])).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let chapters = await MP4Chapters.read(url: url)
+        XCTAssertTrue(chapters.isEmpty)
+    }
+}
+
+final class PlaybackTests: XCTestCase {
+    func testAnOlderSeekDoesNotEndTheNewest() {
+        var seek = SeekState()
+        let first = seek.begin(), second = seek.begin()
+        seek.end(first)
+        XCTAssertTrue(seek.isPending)
+        XCTAssertFalse(seek.isSettled(playerTime: 10, target: 500, isPlaying: true))
+        seek.end(second)
+        XCTAssertFalse(seek.isPending)
+    }
+
+    func testOnlyLongPausesCountAsSilence() {
+        var detector = SilenceDetector()
+        XCTAssertNil(detector.add(level: 0.001, seconds: 0.3))
+        XCTAssertNil(detector.add(level: 0.2, seconds: 0.1))
+        XCTAssertNil(detector.add(level: 0.001, seconds: 0.3))
+        XCTAssertEqual(detector.add(level: 0.001, seconds: 0.3), true)
+        XCTAssertEqual(detector.add(level: 0.2, seconds: 0.1), false)
+    }
+
+    func testVoiceBoostHelpsSoftSpeechOnly() {
+        XCTAssertGreaterThan(VoiceBooster.gain(for: 0.05), 2)
+        XCTAssertEqual(VoiceBooster.gain(for: 0.9), 1, accuracy: 0.01)
+        XCTAssertEqual(VoiceBooster.gain(for: 0.001), 1)
+        XCTAssertLessThanOrEqual(VoiceBooster.limit(5), 1)
+    }
+
+    func testPlacesInABookOnTheWatch() {
+        let files = [1, 2, 3].map { WatchDownload.File(id: "\($0)", url: "", name: "\($0)", duration: 100) }
+        let book = WatchDownload(
+            id: "b", machine: "m", title: "", author: "", cover: nil, duration: 300, position: 0, positionDate: Date(), files: files,
+            chapters: [WatchChapter(title: "A", start: 0, end: 150), WatchChapter(title: "B", start: 150, end: 300)],
+            skipBack: 15, skipForward: 30, rate: 1
+        )
+        XCTAssertEqual(book.file(at: 0).index, 0)
+        XCTAssertEqual(book.file(at: 100).index, 1)
+        XCTAssertEqual(book.file(at: 250).time, 50)
+        XCTAssertEqual(book.file(at: 999).index, 2)
+        XCTAssertEqual(book.chapter(at: 149), 0)
+        XCTAssertEqual(book.chapter(at: 150), 1)
+    }
+}

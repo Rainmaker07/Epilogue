@@ -85,12 +85,17 @@ enum WatchCommand: Codable {
     case favourite(Bool)
     case shuffle
     case cover(String)
+    /// Everything the watch needs to get a book from the Plex server and keep it.
+    case download(bookID: String)
+    case position(bookID: String)
 }
 
 struct WatchReply: Codable {
     var state: WatchState?
     var cover: Data?
     var error: String?
+    var download: WatchDownload?
+    var position: WatchPosition?
 }
 
 enum WatchCoder {

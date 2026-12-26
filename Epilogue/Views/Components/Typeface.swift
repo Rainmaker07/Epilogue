@@ -86,8 +86,12 @@ final class TypefaceSetting {
     private static let key = "app.typeface"
 
     var choice: Typeface {
-        didSet { UserDefaults.standard.set(choice.rawValue, forKey: Self.key) }
+        didSet {
+            UserDefaults.standard.set(choice.rawValue, forKey: Self.key)
+            onChange?()
+        }
     }
+    @ObservationIgnored var onChange: (() -> Void)?
 
     private init() {
         choice = UserDefaults.standard.string(forKey: Self.key).flatMap(Typeface.init(rawValue:)) ?? .literata

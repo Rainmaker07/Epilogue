@@ -94,12 +94,13 @@ struct PlayBookIntent: AppIntent {
 }
 
 struct PauseIntent: AppIntent {
-    static let title: LocalizedStringResource = "Pause Audiobook"
+    static let title: LocalizedStringResource = "Pause"
     static let openAppWhenRun: Bool = false
 
     @MainActor
     func perform() async throws -> some IntentResult {
         AppContext.shared.player.pause()
+        if AppContext.shared.music.isPlaying { AppContext.shared.music.pause() }
         return .result()
     }
 }

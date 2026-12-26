@@ -23,9 +23,11 @@ struct MusicMiniPlayer: View {
                         .frame(width: 28)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(music.isPlaying ? "Pause" : "Play")
                 if miniSkips || placement != .inline {
                     Button { music.next() } label: { Image(systemName: "forward.fill") }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Next song")
                 }
             }
             .font(.ui(.title3))
@@ -99,6 +101,7 @@ struct MusicPlayerView: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .accessibilityLabel("Close player")
             Spacer()
             VStack(spacing: 2) {
                 Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
@@ -114,6 +117,7 @@ struct MusicPlayerView: View {
                 Image(systemName: "ellipsis").font(.ui(.headline)).frame(width: 40, height: 40)
                     .glassEffect(.regular.interactive(), in: Circle())
             }
+            .accessibilityLabel("More")
         }
         .padding(.top, 8)
     }
@@ -124,8 +128,11 @@ struct MusicPlayerView: View {
                 Image(systemName: "shuffle").font(.ui(.title3))
                     .foregroundStyle(music.shuffle ? Color.accentColor : .white.opacity(0.7))
             }
+            .accessibilityLabel("Shuffle")
+            .accessibilityValue(music.shuffle ? "On" : "Off")
             Spacer()
             Button { music.previous() } label: { Image(systemName: "backward.fill").font(.ui(.title)) }
+                .accessibilityLabel("Previous song")
             Spacer()
             Button { music.togglePlayPause() } label: {
                 ZStack {
@@ -141,13 +148,17 @@ struct MusicPlayerView: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .accessibilityLabel(music.isPlaying ? "Pause" : "Play")
             Spacer()
             Button { music.next() } label: { Image(systemName: "forward.fill").font(.ui(.title)) }
+                .accessibilityLabel("Next song")
             Spacer()
             Button { music.cycleRepeat() } label: {
                 Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat").font(.ui(.title3))
                     .foregroundStyle(music.repeatMode == .off ? .white.opacity(0.7) : Color.accentColor)
             }
+            .accessibilityLabel("Repeat")
+            .accessibilityValue(music.repeatMode == .off ? "Off" : music.repeatMode == .one ? "One song" : "All")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
@@ -159,6 +170,7 @@ struct MusicPlayerView: View {
                 Button { showLyrics = true } label: {
                     Image(systemName: "quote.bubble").frame(width: 56, height: 44)
                 }
+                .accessibilityLabel("Lyrics")
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Capsule())
                 AirPlayButton()
@@ -167,6 +179,7 @@ struct MusicPlayerView: View {
                 Button { showQueue = true } label: {
                     Image(systemName: "list.bullet").frame(width: 56, height: 44)
                 }
+                .accessibilityLabel("Queue")
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Capsule())
             }
@@ -205,6 +218,16 @@ private struct MusicScrubber: View {
                 .animation(.smooth(duration: 0.2), value: scrub == nil)
             }
             .frame(height: 20)
+            .accessibilityElement()
+            .accessibilityLabel("Position in song")
+            .accessibilityValue("\(TimeFormat.clock(fraction * total)) of \(TimeFormat.clock(total))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: music.seek(to: music.position + 10)
+                case .decrement: music.seek(to: music.position - 10)
+                @unknown default: break
+                }
+            }
             HStack {
                 Text(TimeFormat.clock(fraction * total))
                 Spacer()
@@ -282,38 +305,26 @@ struct QueueView: View {
 struct LyricsView: View {
     @Environment(MusicEngine.self) private var music
     @Environment(\.dismiss) private var dismiss
+    @State private var activeLine: Int?
 
     var body: some View {
         NavigationStack {
             Group {
                 if let lyrics = music.lyrics {
-                    let active = activeIndex(lyrics)
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
-                                ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { offset, line in
-                                    Text(line.text.isEmpty ? " " : line.text)
-                                        .font(.display(.title3, lyrics.isSynced && offset == active ? .bold : .regular))
-                                        .foregroundStyle(!lyrics.isSynced || offset == active ? Color.primary : Color.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .id(offset)
-                                        .onTapGesture {
-                                            if let time = line.time { music.seek(to: time) }
-                                        }
-                                }
-                            }
-                            .padding()
-                        }
-                        .onChange(of: active) { _, newValue in
-                            if let newValue { withAnimation { proxy.scrollTo(newValue, anchor: .center) } }
-                        }
-                    }
+                    LyricsLines(lyrics: lyrics, active: activeLine)
                 } else {
                     ContentUnavailableView(
                         "No lyrics",
                         systemImage: "quote.bubble",
                         description: Text("Lyrics show up when the song's file has them embedded.")
                     )
+                }
+            }
+            .task(id: music.current?.id) {
+                while !Task.isCancelled {
+                    let line = music.lyrics.flatMap(activeIndex)
+                    if line != activeLine { activeLine = line }
+                    try? await Task.sleep(for: .milliseconds(300))
                 }
             }
             .navigationTitle(music.current?.title ?? "Lyrics")
@@ -326,5 +337,34 @@ struct LyricsView: View {
     private func activeIndex(_ lyrics: Lyrics) -> Int? {
         guard lyrics.isSynced else { return nil }
         return lyrics.lines.lastIndex { ($0.time ?? .infinity) <= music.position + 0.2 }
+    }
+}
+
+/// Draws its lines again only when another one is being sung, not every half second.
+private struct LyricsLines: View {
+    let lyrics: Lyrics
+    let active: Int?
+    @Environment(MusicEngine.self) private var music
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { offset, line in
+                        let isActive = !lyrics.isSynced || offset == active
+                        Text(line.text.isEmpty ? " " : line.text)
+                            .font(.display(.title3, lyrics.isSynced && offset == active ? .bold : .regular))
+                            .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(offset)
+                            .onTapGesture { if let time = line.time { music.seek(to: time) } }
+                    }
+                }
+                .padding()
+            }
+            .onChange(of: active) { _, newValue in
+                if let newValue { withAnimation { proxy.scrollTo(newValue, anchor: .center) } }
+            }
+        }
     }
 }
