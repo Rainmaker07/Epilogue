@@ -29,6 +29,7 @@ final class MusicEngine {
 
     @ObservationIgnored private let model: AppModel
     @ObservationIgnored private let players = [AVQueuePlayer(), AVQueuePlayer()]
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private var active = 0
     @ObservationIgnored private var currentItem: AVPlayerItem?
     @ObservationIgnored private var nextItem: AVPlayerItem?
@@ -208,6 +209,16 @@ final class MusicEngine {
         if fading { idle.play() }
         isPlaying = true
         updateNowPlaying()
+    }
+
+    /// The sleep timer from Siri and Shortcuts. 0 turns it off.
+    func pause(after minutes: Int) {
+        sleepTask?.cancel()
+        guard minutes > 0 else { return }
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            if !Task.isCancelled { self?.pause() }
+        }
     }
 
     func pause() {

@@ -34,6 +34,8 @@ one file per chapter), 0.75–3× speed, sleep timer (minutes or end of chapter,
 lock screen / Control Center / AirPods controls, AirPlay, bookmarks with notes, offline downloads,
 mark as finished/unplayed, progress sync with Plex, iCloud sync of Epilogue-only data (metadata overlays, bookmarks, progress, stats), Home/Lock Screen widgets, a sleep-timer Live Activity, Siri & Shortcuts ("Resume Epilogue", "Play <book> in Epilogue", pause, sleep timer, bookmark), shake to extend the sleep timer, and listening statistics.
 
+Also: listening that couldn't reach Plex is sent later, downloads go on when the app is closed, an iPad layout with the player always in view, a speed per book, listening goals and a yearly overview, exporting bookmarks and notes, books in the iPhone's search, and an Apple Watch app that is a remote and can keep books on the watch itself. Off by default (Settings): voice boost, skip silences, play or download the next book in a series, remove finished downloads.
+
 ### Roadmap
 
 1. Music playback (albums, playlists, queue, gapless)

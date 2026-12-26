@@ -99,8 +99,8 @@ struct PauseIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppContext.shared.player.pause()
-        if AppContext.shared.music.isPlaying { AppContext.shared.music.pause() }
+        let context = AppContext.shared
+        if context.music.isActive { context.music.pause() } else { context.player.pause() }
         return .result()
     }
 }
@@ -136,7 +136,9 @@ struct SleepTimerIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppContext.shared.player.setSleepTimer(minutes > 0 ? .minutes(minutes) : nil)
+        let context = AppContext.shared
+        if context.music.isActive { context.music.pause(after: minutes) }
+        else { context.player.setSleepTimer(minutes > 0 ? .minutes(minutes) : nil) }
         return .result()
     }
 }
