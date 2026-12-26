@@ -37,8 +37,8 @@ struct TVGroupCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 TVCover(url: model.imageURL(group.books.first?.thumb), title: group.name)
                     .frame(width: 260, height: 260)
-                Text(group.name).font(.callout.weight(.semibold)).lineLimit(1)
-                Text("\(group.books.count) book\(group.books.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                Text(group.name).font(.ui(.callout, .semibold)).lineLimit(1)
+                Text("\(group.books.count) book\(group.books.count == 1 ? "" : "s")").font(.ui(.caption)).foregroundStyle(.secondary)
             }
             .frame(width: 260)
         }
@@ -53,7 +53,7 @@ struct TVGroupDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Text(group.name).font(.largeTitle.weight(.bold)).padding(.horizontal, 60)
+                Text(group.name).font(.display(.largeTitle, .bold)).padding(.horizontal, 60)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
                     ForEach(group.books) { TVCoverButton(item: $0) }
                 }
@@ -82,10 +82,10 @@ struct TVStatsTiles: View {
 
     private func tile(_ icon: String, _ value: String, _ caption: String) -> some View {
         HStack(spacing: 22) {
-            Image(systemName: icon).font(.largeTitle).foregroundStyle(TVTheme.cream.opacity(0.85))
+            Image(systemName: icon).font(.ui(.largeTitle)).foregroundStyle(TVTheme.cream.opacity(0.85))
             VStack(alignment: .leading, spacing: 2) {
-                Text(value).font(.title2.weight(.bold))
-                Text(caption).font(.callout).foregroundStyle(.secondary)
+                Text(value).font(.display(.title2, .bold))
+                Text(caption).font(.ui(.callout)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
@@ -301,7 +301,7 @@ struct TVBooksTab: View {
         }
         if let groups = letterGroups {
             ForEach(groups, id: \.letter) { group in
-                Text(group.letter).font(.title.weight(.bold)).padding(.horizontal, 60).id(group.letter)
+                Text(group.letter).font(.display(.title, .bold)).padding(.horizontal, 60).id(group.letter)
                 grid(group.books)
             }
         } else {
@@ -405,7 +405,7 @@ struct TVArtistCard: View {
                 TVCover(url: model.imageURL(artist.thumb), title: artist.title)
                     .frame(width: 260, height: 260)
                     .clipShape(Circle())
-                Text(artist.title).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(artist.title).font(.ui(.callout, .semibold)).lineLimit(1)
             }
             .frame(width: 260)
         }
@@ -421,7 +421,7 @@ struct TVArtistDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Text(artist.title).font(.largeTitle.weight(.bold)).padding(.horizontal, 60)
+                Text(artist.title).font(.display(.largeTitle, .bold)).padding(.horizontal, 60)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
                     ForEach(albums) { TVCoverButton(item: $0, music: true) }
                 }
@@ -449,7 +449,7 @@ struct TVSongList: View {
                             .frame(width: 64, height: 64)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(song.title).lineLimit(1)
-                            Text(song.originalTitle?.nonEmpty ?? song.grandparentTitle ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(song.originalTitle?.nonEmpty ?? song.grandparentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
                         Text(TimeFormat.clock(song.seconds)).foregroundStyle(.secondary)
@@ -478,7 +478,7 @@ struct TVPlaylistDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Text(playlist.title).font(.largeTitle.weight(.bold)).padding(.horizontal, 60)
+                Text(playlist.title).font(.display(.largeTitle, .bold)).padding(.horizontal, 60)
                 HStack(spacing: 24) {
                     Button { play(songs) } label: { Label("Play", systemImage: "play.fill") }
                     Button { play(songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
@@ -571,8 +571,8 @@ struct TVQueueView: View {
                 if let current = player.current {
                     Section("Now Playing") {
                         VStack(alignment: .leading) {
-                            Text(current.title).font(.headline)
-                            Text(current.subtitle).font(.caption).foregroundStyle(.secondary)
+                            Text(current.title).font(.ui(.headline))
+                            Text(current.subtitle).font(.ui(.caption)).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -581,7 +581,7 @@ struct TVQueueView: View {
                         Button { player.jump(to: entry.offset); dismiss() } label: {
                             VStack(alignment: .leading) {
                                 Text(entry.element.title).lineLimit(1)
-                                Text(entry.element.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(entry.element.subtitle).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                         .contextMenu {
@@ -607,7 +607,7 @@ struct TVLyricsView: View {
                         let active: Int? = lyrics.isSynced ? lyrics.lines.lastIndex(where: { ($0.time ?? .infinity) <= player.position + 0.2 }) : nil
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { offset, line in
                             Text(line.text.isEmpty ? " " : line.text)
-                                .font(.title2.weight(offset == active ? .bold : .regular))
+                                .font(.display(.title2, offset == active ? .bold : .regular))
                                 .foregroundStyle(!lyrics.isSynced || offset == active ? Color.primary : Color.secondary)
                                 .id(offset)
                         }

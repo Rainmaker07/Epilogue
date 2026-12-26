@@ -200,6 +200,9 @@ targets:
           - Formatting.swift
           - Music.swift
           - StringExtras.swift
+      - path: Epilogue/Views/Components
+        includes: [MarqueeText.swift, Typeface.swift]
+      - path: Epilogue/Resources/Fonts
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(EPILOGUE_BUNDLE_ID)
@@ -216,6 +219,23 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        UIAppFonts:
+          - Figtree-Bold.ttf
+          - Figtree-Medium.ttf
+          - Figtree-Regular.ttf
+          - Figtree-SemiBold.ttf
+          - Fraunces-Bold.ttf
+          - Fraunces-Regular.ttf
+          - Fraunces-SemiBold.ttf
+          - Literata-Bold.ttf
+          - Literata-Regular.ttf
+          - Literata-SemiBold.ttf
+          - Lora-Bold.ttf
+          - Lora-Regular.ttf
+          - Lora-SemiBold.ttf
+          - SourceSerif4-Bold.ttf
+          - SourceSerif4-Regular.ttf
+          - SourceSerif4-SemiBold.ttf
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Epilogue connects to your Plex server on your local network to stream your audiobooks and music.

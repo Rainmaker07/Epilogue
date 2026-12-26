@@ -35,6 +35,9 @@ final class TVModel {
     /// Bumped whenever the server or libraries change, so late answers from the old ones are ignored.
     @ObservationIgnored private var libraryGeneration = 0
     @ObservationIgnored var onLeaveServer: (() -> Void)?
+    /// The server was found at another address, or another one was chosen.
+    @ObservationIgnored var onServerChange: ((PlexServer) -> Void)?
+    @ObservationIgnored private var reconnecting: Task<Bool, Never>?
     @ObservationIgnored private var seriesCache: [TVGroup]?
     @ObservationIgnored private var authorsCache: [TVGroup]?
     private(set) var musicAlbums: [PlexMetadata] = []
@@ -217,10 +220,14 @@ final class TVModel {
     }
 
     private func save(_ server: PlexServer) {
+        if let old = self.server, old.machineIdentifier == server.machineIdentifier {
+            PlexStreamLoader.serverMoved(from: old.baseURL, to: server.baseURL)
+        }
         var stored = server
         stored.token = ""
         defaults.set(try? JSONEncoder().encode(stored), forKey: "tv.server")
         Keychain.set(server.token, for: "tv.serverToken")
+        onServerChange?(server)
     }
 
     private func savedServer() -> PlexServer? {
@@ -271,15 +278,38 @@ final class TVModel {
         return ok
     }
 
-    private func reconnect() async -> Bool {
-        guard let current = server, let accountToken,
-              let resources = try? await PlexTV.servers(token: accountToken),
+    /// A stream broke off: waits a little for the network to return, then makes sure the server's address still works.
+    func recoverConnection() async {
+        for _ in 0..<20 where !NetworkMonitor.isOnlineNow { try? await Task.sleep(for: .seconds(1)) }
+        _ = await reconnect()
+    }
+
+    /// Makes sure the saved address still answers, and looks for another one if not. False when there is none.
+    @discardableResult
+    func reconnect() async -> Bool {
+        if let reconnecting { return await reconnecting.value }
+        let task = Task { await findServer() }
+        reconnecting = task
+        let found = await task.value
+        reconnecting = nil
+        return found
+    }
+
+    private func findServer() async -> Bool {
+        guard let current = server, let accountToken else { return false }
+        if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return true }
+        guard let resources = try? await PlexTV.servers(token: accountToken),
               let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
               let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else { return false }
         var updated = current
         updated.baseURL = url
-        server = updated
-        save(updated)
+        updated.token = resource.accessToken ?? current.token
+        // Signed out or switched in the meantime: leave things as they are.
+        guard server?.machineIdentifier == current.machineIdentifier else { return false }
+        if updated != current {
+            save(updated)
+            server = updated
+        }
         return true
     }
 
@@ -332,7 +362,8 @@ final class TVModel {
     func loadPlaylists() async {
         guard let server else { return }
         let generation = libraryGeneration
-        let lists = (try? await server.cachedPlaylists()) ?? []
+        // Couldn't be fetched: keep showing the ones already there.
+        guard let lists = try? await server.cachedPlaylists() else { return }
         let byID = Dictionary(books.map { ($0.ratingKey, $0) }, uniquingKeysWith: { first, _ in first })
         let bookSections = Set(bookSectionIDs), musicSections = Set(musicSectionIDs)
         let albumIDs = Set(musicAlbums.map(\.ratingKey))

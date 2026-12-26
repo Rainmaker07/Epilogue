@@ -13,6 +13,9 @@ struct EpilogueTVApp: App {
                 .task {
                     model.onLeaveServer = { [player] in player.stop() }
                     player.onBookProgress = { [model] book, fraction in model.notePlayback(bookID: book, fraction: fraction) }
+                    player.reconnect = { [model] in await model.recoverConnection() }
+                    model.onServerChange = { [player] server in player.adopt(server) }
+                    NetworkMonitor.shared.onRouteChange = { [model] in Task { await model.reconnect() } }
                     await model.bootstrap()
                 }
         }

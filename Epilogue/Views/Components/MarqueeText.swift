@@ -1,13 +1,19 @@
 import SwiftUI
 
-// Shared with the Apple Watch app.
+// Shared with the Apple Watch and Apple TV apps.
 
 /// One line of text. If it doesn't fit, it scrolls past instead of being cut off.
 struct MarqueeText: View {
     let text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
+    #if os(tvOS)
+    private let gap: CGFloat = 80
+    private let speed: Double = 60
+    #else
     private let gap: CGFloat = 40
+    private let speed: Double = 30
+    #endif
 
     init(_ text: String) { self.text = text }
 
@@ -41,7 +47,7 @@ struct MarqueeText: View {
         } keyframes: { _ in
             // Rest at the start, then move until the second copy sits where the first one was.
             LinearKeyframe(0, duration: 2)
-            LinearKeyframe(-(width + gap), duration: Double(width + gap) / 30)
+            LinearKeyframe(-(width + gap), duration: Double(width + gap) / speed)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(text)

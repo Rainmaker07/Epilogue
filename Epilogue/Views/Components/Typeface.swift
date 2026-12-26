@@ -1,6 +1,8 @@
 import Observation
 import SwiftUI
 
+// Shared with the Apple TV app.
+
 /// The fonts to choose from in Settings. All are bundled (SIL Open Font License, texts in Resources/Fonts).
 enum Typeface: String, CaseIterable, Identifiable {
     case literata, sourceSerif, lora, fraunces, figtree
@@ -49,6 +51,18 @@ enum Typeface: String, CaseIterable, Identifiable {
 
     /// Apple's own sizes for each text style.
     private static func size(_ style: Font.TextStyle) -> CGFloat {
+        #if os(tvOS)
+        switch style {
+        case .largeTitle, .title: return 76
+        case .title2: return 57
+        case .title3: return 48
+        case .headline, .subheadline: return 38
+        case .callout: return 31
+        case .caption: return 25
+        case .caption2: return 23
+        default: return 29
+        }
+        #else
         switch style {
         case .largeTitle: return 34
         case .title: return 28
@@ -61,6 +75,7 @@ enum Typeface: String, CaseIterable, Identifiable {
         case .caption2: return 11
         default: return 17
         }
+        #endif
     }
 }
 
@@ -108,7 +123,9 @@ struct TypefaceSettingsView: View {
             Section {
                 ForEach(Typeface.allCases) { typeface in
                     Button { setting.choice = typeface } label: { row(typeface) }
+                        #if !os(tvOS)
                         .buttonStyle(.plain)
+                        #endif
                         .accessibilityAddTraits(setting.choice == typeface ? .isSelected : [])
                 }
             } footer: {
@@ -116,7 +133,9 @@ struct TypefaceSettingsView: View {
             }
         }
         .navigationTitle("Font")
+        #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
     private func row(_ typeface: Typeface) -> some View {

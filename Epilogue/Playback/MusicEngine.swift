@@ -523,7 +523,7 @@ final class MusicEngine {
     // MARK: - Periodic work
 
     private func tick() {
-        guard current != nil, currentItem != nil else { return }
+        guard current != nil, let currentItem, currentItem.status != .failed else { return }
         let status = player.timeControlStatus
         let buffering = status == .waitingToPlayAtSpecifiedRate && isPlaying
         if isBuffering != buffering { isBuffering = buffering }

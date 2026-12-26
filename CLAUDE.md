@@ -17,17 +17,13 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-- Small "now playing" button: long titles scroll instead of being cut off (iOS `MarqueeText` in `Components.swift`; `TVMainView` still truncates).
-- Long chapter, part and bookmark names wrap onto more lines instead of being cut off (iOS `BookDetailView`; `TVBookDetail.row` still uses one line).
-- Font choice: Literata by default, with Source Serif, Lora, Fraunces and Figtree in Settings (iOS `Typeface.swift`, files in `Resources/Fonts`; tvOS still uses `design: .serif`).
-- When the server's address changes, open streams move along and the player looks the server up again before giving up (iOS `AppModel.recoverConnection`, `PlayerEngine.adopt`, `PlexStreamLoader.serverMoved`; `TVPlayer.itemFailed` retries the old address, `TVModel.reconnect` doesn't tell the player).
-- A favourite that couldn't be saved goes back to what it was (`TVPlayer.toggleFavourite` clears it instead), and playlists stay on screen when they can't be fetched (`TVModel.loadPlaylists` empties them).
+None.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
 
-## Fonts on iOS
-Use `.font(.display(.title2, .bold))` for titles and large numbers and `.font(.ui(.subheadline))` for other text, never `.font(.subheadline)` or `design: .serif`, so the font setting reaches every screen.
+## Fonts
+Use `.font(.display(.title2, .bold))` for titles and large numbers and `.font(.ui(.subheadline))` for other text, never `.font(.subheadline)` or `design: .serif`, so the font setting reaches every screen (iOS and tvOS).
 
 ## Builds and git
 - CI builds only when the head commit message has `[run]` (compile check) or `[testflight]` (compile + upload iOS and tvOS to TestFlight), or on manual dispatch.

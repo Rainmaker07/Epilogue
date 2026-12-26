@@ -4,18 +4,22 @@ struct TVRootView: View {
     @Environment(TVModel.self) private var model
 
     var body: some View {
-        switch model.phase {
-        case .launching:
-            ProgressView().controlSize(.large)
-        case .signedOut:
-            TVSignInView()
-        case .choosingServer:
-            TVServerPicker()
-        case .choosingLibraries:
-            TVLibraryPicker()
-        case .ready:
-            TVMainView()
+        Group {
+            switch model.phase {
+            case .launching:
+                ProgressView().controlSize(.large)
+            case .signedOut:
+                TVSignInView()
+            case .choosingServer:
+                TVServerPicker()
+            case .choosingLibraries:
+                TVLibraryPicker()
+            case .ready:
+                TVMainView()
+            }
         }
+        // Text without a style of its own; nil keeps Apple's font.
+        .environment(\.font, TypefaceSetting.shared.choice.isForAllText ? Font.ui(.body) : nil)
     }
 }
 
@@ -26,11 +30,11 @@ struct TVSignInView: View {
 
     var body: some View {
         VStack(spacing: 36) {
-            Text("Sign in to Plex").font(.system(size: 64, weight: .bold, design: .serif))
+            Text("Sign in to Plex").font(.display(size: 64, .bold))
             Text("On your phone or computer, go to")
-                .font(.title2).foregroundStyle(.secondary)
+                .font(.ui(.title2)).foregroundStyle(.secondary)
             Text("plex.tv/link").font(.system(size: 54, weight: .semibold))
-            Text("and enter this code").font(.title2).foregroundStyle(.secondary)
+            Text("and enter this code").font(.ui(.title2)).foregroundStyle(.secondary)
             if let code = model.pinCode {
                 Text(code)
                     .font(.system(size: 120, weight: .heavy, design: .monospaced))
@@ -147,8 +151,8 @@ struct TVMainView: View {
                     HStack(spacing: 18) {
                         Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(current.title).font(.headline).lineLimit(1)
-                            Text(current.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            MarqueeText(current.title).font(.display(.headline, .semibold))
+                            Text(current.subtitle).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     .frame(width: 520, alignment: .leading)
@@ -174,7 +178,7 @@ struct TVCover: View {
             } else {
                 ZStack {
                     LinearGradient(colors: [.brown.opacity(0.6), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                    Text(title).font(.headline).multilineTextAlignment(.center).padding()
+                    Text(title).font(.ui(.headline)).multilineTextAlignment(.center).padding()
                 }
             }
         }
@@ -208,8 +212,8 @@ struct TVCoverButton: View {
                     .overlay(alignment: .topTrailing) {
                         if !music, let progress = model.progress(for: item) { TVRing(progress: progress) }
                     }
-                Text(item.title).font(.callout.weight(.semibold)).lineLimit(1)
-                Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(item.title).font(.ui(.callout, .semibold)).lineLimit(1)
+                Text(caption).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: 260)
         }
@@ -229,9 +233,9 @@ struct TVHeroCard: View {
                     .frame(width: 760, height: 430)
                 LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("CONTINUE LISTENING").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.7))
-                    Text(item.title).font(.title.weight(.bold)).lineLimit(1)
-                    Text(item.parentTitle ?? "").font(.headline).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                    Text("CONTINUE LISTENING").font(.ui(.caption, .bold)).foregroundStyle(.white.opacity(0.7))
+                    Text(item.title).font(.display(.title, .bold)).lineLimit(1)
+                    Text(item.parentTitle ?? "").font(.ui(.headline)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
                 .padding(30)
             }
@@ -246,7 +250,7 @@ struct TVSectionTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.title2.weight(.bold)).padding(.horizontal, 60)
+        Text(text).font(.display(.title2, .bold)).padding(.horizontal, 60)
     }
 }
 
@@ -404,14 +408,14 @@ struct TVBookDetail: View {
                 .shadow(color: .black.opacity(0.5), radius: 40, y: 24)
                 .padding(.bottom, 16)
             Text(book.title)
-                .font(.system(size: 44, weight: .bold, design: .serif))
+                .font(.display(size: 44, .bold))
                 .lineLimit(2)
             Text(book.authorName)
-                .font(.title3.weight(.medium))
+                .font(.ui(.title3, .medium))
                 .foregroundStyle(TVTheme.cream.opacity(0.85))
             Button { resume() } label: {
                 Label(playTitle, systemImage: "play.fill")
-                    .font(.title3.weight(.semibold))
+                    .font(.ui(.title3, .semibold))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -455,9 +459,9 @@ struct TVBookDetail: View {
 
     private func tile(_ label: String, _ value: String) -> some View {
         VStack(spacing: 6) {
-            Text(label).font(.callout).foregroundStyle(.secondary)
+            Text(label).font(.ui(.callout)).foregroundStyle(.secondary)
             Text(value)
-                .font(.system(.title3, design: .serif).weight(.bold))
+                .font(.display(.title3, .bold))
                 .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 12)
@@ -469,8 +473,8 @@ struct TVBookDetail: View {
     private func about(_ summary: String) -> some View {
         Button { summaryExpanded.toggle() } label: {
             VStack(alignment: .leading, spacing: 8) {
-                Text(summary).font(.callout).lineLimit(summaryExpanded ? nil : 3).multilineTextAlignment(.leading)
-                Text(summaryExpanded ? "less" : "read more").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                Text(summary).font(.ui(.callout)).lineLimit(summaryExpanded ? nil : 3).multilineTextAlignment(.leading)
+                Text(summaryExpanded ? "less" : "read more").font(.ui(.callout, .semibold)).foregroundStyle(.secondary)
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -570,13 +574,13 @@ struct TVBookDetail: View {
             HStack(spacing: 20) {
                 if highlighted { Image(systemName: "waveform").foregroundStyle(TVTheme.defaultTint) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).lineLimit(1)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                    Text(title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    if let detail { Text(detail).font(.ui(.caption)).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Text(trailing).foregroundStyle(.secondary).monospacedDigit()
             }
-            .font(.title3)
+            .font(.ui(.callout))
             .padding(.vertical, 8).padding(.horizontal, 20)
             .background(highlighted ? TVTheme.defaultTint.opacity(0.3) : .clear)
         }
@@ -584,7 +588,7 @@ struct TVBookDetail: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        Text(text).font(.ui(.callout)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -615,20 +619,20 @@ struct TVAlbumDetail: View {
                     .shadow(color: .black.opacity(0.5), radius: 40, y: 24)
                     .padding(.bottom, 26)
                 Text(album.title)
-                    .font(.system(size: 50, weight: .bold, design: .serif))
+                    .font(.display(size: 50, .bold))
                     .lineLimit(2)
                 Text(album.parentTitle ?? "")
-                    .font(.title3.weight(.medium))
+                    .font(.ui(.title3, .medium))
                     .foregroundStyle(TVTheme.cream.opacity(0.85))
                 if !summary.isEmpty {
-                    Text(summary).font(.callout).foregroundStyle(.secondary)
+                    Text(summary).font(.ui(.callout)).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 20) {
                     Button { play(tracks, from: 0) } label: {
-                        Label("Play", systemImage: "play.fill").font(.title3.weight(.semibold))
+                        Label("Play", systemImage: "play.fill").font(.ui(.title3, .semibold))
                     }
                     Button { play(tracks.shuffled(), from: 0) } label: {
-                        Label("Shuffle", systemImage: "shuffle").font(.title3.weight(.semibold))
+                        Label("Shuffle", systemImage: "shuffle").font(.ui(.title3, .semibold))
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -658,7 +662,7 @@ struct TVAlbumDetail: View {
                                 Spacer()
                                 Text(TimeFormat.clock(track.seconds)).foregroundStyle(.secondary).monospacedDigit()
                             }
-                            .font(.title3)
+                            .font(.ui(.title3))
                             .padding(.vertical, 8)
                         }
                         .buttonStyle(.card)
@@ -716,14 +720,14 @@ struct TVNowPlayingView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     if let index = player.currentChapterIndex {
                         Text("CHAPTER \(index + 1) OF \(player.chapters.count)")
-                            .font(.callout.weight(.bold)).foregroundStyle(.secondary)
+                            .font(.ui(.callout, .bold)).foregroundStyle(.secondary)
                     }
                     Text(player.currentChapter?.title ?? player.current?.title ?? "")
-                        .font(.system(size: 56, weight: .bold)).lineLimit(2)
+                        .font(.display(size: 56, .bold)).lineLimit(2)
                     Text(player.currentChapter != nil
                          ? [player.current?.title, player.current?.subtitle].compactMap { $0 }.joined(separator: " · ")
                          : (player.current?.subtitle ?? ""))
-                        .font(.title2).foregroundStyle(.secondary)
+                        .font(.ui(.title2)).foregroundStyle(.secondary)
                     TVScrubber()
                     HStack(spacing: 30) {
                         Button { player.previous() } label: { Image(systemName: "backward.end.fill") }
@@ -734,7 +738,7 @@ struct TVNowPlayingView: View {
                         Button { player.skip(by: 30) } label: { Image(systemName: "goforward.30") }
                         Button { player.next() } label: { Image(systemName: "forward.end.fill") }
                     }
-                    .font(.title)
+                    .font(.ui(.title))
                     HStack(spacing: 22) {
                         if !isBook, let item = player.current {
                             Button { player.toggleFavourite() } label: {
@@ -776,7 +780,7 @@ struct TVNowPlayingView: View {
                             Button { showLyrics = true } label: { Image(systemName: "quote.bubble") }
                         }
                     }
-                    .font(.title3)
+                    .font(.ui(.title3))
                 }
             }
             .padding(80)
@@ -801,7 +805,7 @@ struct TVScrubber: View {
                 Spacer()
                 Text("-" + TimeFormat.clock(max(0, player.duration - player.position)))
             }
-            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            .font(.ui(.callout).monospacedDigit()).foregroundStyle(.secondary)
         }
     }
 }
@@ -839,6 +843,11 @@ struct TVSettingsTab: View {
                 }
                 Section("Home") {
                     NavigationLink("Home Layout") { TVHomeCustomizeView() }
+                }
+                Section("Appearance") {
+                    NavigationLink { TypefaceSettingsView() } label: {
+                        LabeledContent("Font", value: TypefaceSetting.shared.choice.name)
+                    }
                 }
                 Section("Music") {
                     Toggle("Volume leveling", isOn: $leveling)

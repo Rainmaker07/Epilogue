@@ -697,7 +697,9 @@ final class PlayerEngine {
     // MARK: - Periodic work
 
     private func tick() {
-        guard player.currentItem != nil, tracks.indices.contains(currentTrackIndex) else { return }
+        guard let item = player.currentItem, tracks.indices.contains(currentTrackIndex) else { return }
+        // The stream broke off and is being reopened: its clock can't be trusted.
+        guard item.status != .failed else { checkSleepTimer(); return }
         let status = player.timeControlStatus
         let buffering = status == .waitingToPlayAtSpecifiedRate
         if isBuffering != buffering { isBuffering = buffering }

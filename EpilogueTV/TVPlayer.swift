@@ -11,7 +11,7 @@ struct TVPlayItem: Identifiable, Hashable {
     let subtitle: String
     let thumb: String?
     let duration: TimeInterval
-    let url: URL
+    var url: URL
     let mimeType: String?
     var lyricsKey: String? = nil
     var rating: Double? = nil
@@ -20,6 +20,8 @@ struct TVPlayItem: Identifiable, Hashable {
     /// For audiobooks: the book this file belongs to, and where the file starts on the book's timeline.
     var bookID: String? = nil
     var bookStart: TimeInterval = 0
+    /// Where the file is on the server, whatever address that has.
+    var partKey: String? = nil
 }
 
 enum TVSleepOption: Hashable {
@@ -52,6 +54,8 @@ final class TVPlayer {
     var errorMessage: String?
     /// Lets the library update its progress ring while a book plays.
     @ObservationIgnored var onBookProgress: ((String, Double) -> Void)?
+    /// Waits for the network and looks up the server's current address.
+    @ObservationIgnored var reconnect: (() async -> Void)?
     var showsNowPlaying = false
     private(set) var shuffle = false
     private(set) var repeatMode: RepeatMode = .off
@@ -159,6 +163,7 @@ final class TVPlayer {
         item.isBook = isBook
         item.bookID = bookID
         item.bookStart = bookStart
+        item.partKey = part.key
         return item
     }
 
@@ -310,6 +315,21 @@ final class TVPlayer {
         if autoplay { report("playing") }
     }
 
+    /// The same server now has another address: use it for everything still to come.
+    func adopt(_ newServer: PlexServer) {
+        guard let server, server.machineIdentifier == newServer.machineIdentifier, server != newServer else { return }
+        self.server = newServer
+        func moved(_ item: TVPlayItem) -> TVPlayItem {
+            guard let key = item.partKey else { return item }
+            var item = item
+            item.url = newServer.streamURL(partKey: key)
+            return item
+        }
+        items = items.map(moved)
+        originalItems = originalItems.map(moved)
+        loadedItem = loadedItem.map(moved)
+    }
+
     private func itemFailed(_ item: AVPlayerItem) {
         guard player.currentItem === item, lastFailedItem !== item, current != nil else { return }
         lastFailedItem = item
@@ -319,7 +339,13 @@ final class TVPlayer {
         // A wrong file-type hint can fail a good file right away; a dropped connection just needs reopening.
         if failureCount <= 2 {
             if !itemStarted { skipMimeHint.toggle() }
-            load(index, offset: position, autoplay: isPlaying)
+            let offset = position
+            Task {
+                await self.reconnect?()         // the server may have another address by now
+                // Something else was opened, or this was reopened by hand in the meantime.
+                guard self.player.currentItem === item, self.current != nil else { return }
+                self.load(self.index, offset: offset, autoplay: self.isPlaying)
+            }
             return
         }
         needsReload = true
@@ -446,7 +472,7 @@ final class TVPlayer {
             if isPlaying { pause() }
             clearSleep()
         }
-        guard player.currentItem != nil, !atEnd, !needsReload else { return }
+        guard let playing = player.currentItem, playing.status != .failed, !atEnd, !needsReload else { return }
         let time = player.currentTime().seconds
         if seekPending {
             // Arrived (or, as a safety net, the seek never reported back): trust the player's time again.
@@ -587,9 +613,10 @@ final class TVPlayer {
     func toggleFavourite() {
         guard let server, let item = current else { return }
         let make = !isFavourite(item)
+        let before = ratings[item.id]
         ratings[item.id] = make ? 10 : 0
         Task { [weak self] in
-            do { try await server.rate(item.id, rating: make ? 10 : nil) } catch { self?.ratings[item.id] = nil }
+            do { try await server.rate(item.id, rating: make ? 10 : nil) } catch { self?.ratings[item.id] = before }
         }
     }
 
