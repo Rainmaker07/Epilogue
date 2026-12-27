@@ -1,78 +1,123 @@
 import SwiftUI
 
+/// The music settings, sorted into short pages like the audiobook ones.
 struct MusicSettingsView: View {
     /// True when shown as a tab (no Done button).
     var embedded = false
     @Environment(AppModel.self) private var model
-    @Environment(MusicEngine.self) private var music
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("music.crossfade") private var crossfade: Double = 0
-    @AppStorage("music.leveling") private var leveling = true
-    @AppStorage("music.downloadQuality") private var downloadQuality = 0
-    @AppStorage(PlexStreamLoader.settingKey) private var proxyStreaming = true
-    @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
-    @State private var changingLibrary = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Library") {
-                    LabeledContent("Music library", value: model.music.sectionTitle ?? "—")
-                    Button("Change Library") { changingLibrary = true }
+            List {
+                Section {
+                    SettingsLink("Listening Stats", "chart.bar.fill", .orange, value: today) { StatsView(startsWithMusic: true) }
+                }
+                Section {
+                    SettingsLink("Playback", "play.fill", .blue) { MusicPlaybackSettingsView() }
+                    SettingsLink("Appearance", "textformat", .pink, value: TypefaceSetting.shared.choice.name) { TypefaceSettingsView() }
+                }
+                Section {
+                    SettingsLink("Downloads", "arrow.down", .green, value: model.downloads.summary) { DownloadsView() }
+                    SettingsLink("Library", "music.note.house.fill", .brown, value: model.music.sectionTitle) { MusicLibrarySettingsView() }
+                    SettingsLink("iCloud Sync", "icloud.fill", .cyan, value: model.cloud.statusText) { CloudSettingsView() }
+                    SettingsLink("Last.fm", "dot.radiowaves.left.and.right", .red, value: model.lastfm.isConnected ? model.lastfm.username : "Off") {
+                        LastFMSettingsView()
+                    }
+                }
+                Section {
+                    SettingsLink("Plex Account", "person.fill", .yellow, value: model.server?.name) {
+                        AccountSettingsView(close: { dismiss() }, music: true)
+                    }
+                    SettingsLink("Connection & Help", "wifi", .gray) { ConnectionSettingsView() }
+                }
+                Section {
                     Button("Switch to Audiobooks") {
                         dismiss()
                         model.setMode(.audiobooks)
                     }
-                }
-
-                Section {
-                    VStack(alignment: .leading) {
-                        LabeledContent("Crossfade", value: crossfade < 1 ? "Off (gapless)" : "\(Int(crossfade)) s")
-                        Slider(value: $crossfade, in: 0...12, step: 1)
-                    }
-                    Toggle("Volume leveling", isOn: $leveling)
-                    Toggle("Stream through app connection", isOn: $proxyStreaming)
-                    NavigationLink {
-                        EqualizerView()
-                    } label: {
-                        LabeledContent("Equalizer", value: EQSettings.shared.enabled ? "On" : "Off")
-                    }
-                } header: {
-                    Text("Playback")
                 } footer: {
-                    Text("With crossfade off, songs play gaplessly. Volume leveling evens out loudness using Plex's loudness analysis, so quiet and loud albums sound alike. Music always streams the original file, with no conversion. \"Stream through app connection\" is on by default because it starts reliably; it applies to audiobooks too (restart the song after changing it).")
+                    Text("Epilogue \(PlexIdentity.version)")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 12)
                 }
-
-                Section {
-                    Picker("Download quality", selection: $downloadQuality) {
-                        Text("Original").tag(0)
-                        Text("MP3 320 kbps").tag(320)
-                        Text("MP3 192 kbps").tag(192)
-                        Text("MP3 128 kbps").tag(128)
-                        Text("MP3 96 kbps").tag(96)
-                    }
-                    Toggle("Save artwork for offline", isOn: $saveImages)
-                } header: {
-                    Text("Offline")
-                } footer: {
-                    Text("Original keeps the file exactly as it is. Lower qualities are converted by your Plex server while downloading, which can be slow on a small NAS; if conversion isn't available the original is downloaded instead. Streaming always plays the original.")
-                }
-
-                LastFMSection()
             }
             .navigationTitle("Music Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if !embedded { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
-            .onChange(of: crossfade) { music.settingsChanged() }
-            .sheet(isPresented: $changingLibrary) {
-                NavigationStack {
-                    MusicSetupView()
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) { Button("Done") { changingLibrary = false } }
-                        }
+        }
+    }
+
+    private var today: String {
+        let seconds = model.stats.today(music: true)
+        return seconds < 60 ? "" : "\(TimeFormat.duration(seconds)) today"
+    }
+}
+
+struct MusicPlaybackSettingsView: View {
+    @Environment(MusicEngine.self) private var music
+    @AppStorage("music.crossfade") private var crossfade: Double = 0
+    @AppStorage("music.leveling") private var leveling = true
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading) {
+                    LabeledContent("Crossfade", value: crossfade < 1 ? "Off (gapless)" : "\(Int(crossfade)) s")
+                    Slider(value: $crossfade, in: 0...12, step: 1)
                 }
+            } footer: {
+                Text("With crossfade off, songs play gaplessly.")
+            }
+            Section {
+                Toggle("Volume leveling", isOn: $leveling)
+                NavigationLink {
+                    EqualizerView()
+                } label: {
+                    LabeledContent("Equalizer", value: EQSettings.shared.enabled ? "On" : "Off")
+                }
+            } header: {
+                Text("Sound")
+            } footer: {
+                Text("Volume leveling evens out loudness using Plex's loudness analysis, so quiet and loud albums sound alike. Music always streams the original file, with no conversion.")
             }
         }
+        .navigationTitle("Playback")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: crossfade) { music.settingsChanged() }
+    }
+}
+
+struct MusicLibrarySettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var changingLibrary = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Music library", value: model.music.sectionTitle ?? "—")
+                Button("Change Library") { changingLibrary = true }
+            }
+            OfflineBrowsingSection()
+        }
+        .navigationTitle("Library")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $changingLibrary) {
+            NavigationStack {
+                MusicSetupView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { changingLibrary = false } }
+                    }
+            }
+        }
+    }
+}
+
+struct LastFMSettingsView: View {
+    var body: some View {
+        Form { LastFMSection() }
+            .navigationTitle("Last.fm")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 

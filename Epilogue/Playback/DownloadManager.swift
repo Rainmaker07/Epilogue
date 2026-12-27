@@ -5,6 +5,12 @@ import Observation
 /// The system does the downloading, so it goes on while the app is in the background or closed.
 @MainActor @Observable
 final class DownloadManager {
+    /// For the settings: what's saved, or that something is on its way.
+    var summary: String {
+        if !active.isEmpty { return "Downloading…" }
+        return entries.isEmpty ? "None" : "\(entries.count) saved"
+    }
+
     enum State: Equatable {
         case notDownloaded
         case downloading(Double)

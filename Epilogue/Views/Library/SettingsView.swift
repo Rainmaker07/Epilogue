@@ -11,21 +11,21 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    row("Listening Stats", "chart.bar.fill", .orange, value: today) { StatsView() }
+                    SettingsLink("Listening Stats", "chart.bar.fill", .orange, value: today) { StatsView() }
                 }
                 Section {
-                    row("Playback", "play.fill", .blue) { PlaybackSettingsView() }
-                    row("Sleep Timer", "moon.fill", .indigo) { SleepSettingsView() }
-                    row("Appearance", "textformat", .pink, value: TypefaceSetting.shared.choice.name) { TypefaceSettingsView() }
+                    SettingsLink("Playback", "play.fill", .blue) { PlaybackSettingsView() }
+                    SettingsLink("Sleep Timer", "moon.fill", .indigo) { SleepSettingsView() }
+                    SettingsLink("Appearance", "textformat", .pink, value: TypefaceSetting.shared.choice.name) { TypefaceSettingsView() }
                 }
                 Section {
-                    row("Downloads", "arrow.down", .green, value: downloads) { DownloadsView() }
-                    row("Library & Metadata", "books.vertical.fill", .brown) { LibrarySettingsView() }
-                    row("iCloud Sync", "icloud.fill", .cyan, value: model.cloud.statusText) { CloudSettingsView() }
+                    SettingsLink("Downloads", "arrow.down", .green, value: model.downloads.summary) { DownloadsView() }
+                    SettingsLink("Library & Metadata", "books.vertical.fill", .brown) { LibrarySettingsView() }
+                    SettingsLink("iCloud Sync", "icloud.fill", .cyan, value: model.cloud.statusText) { CloudSettingsView() }
                 }
                 Section {
-                    row("Plex Account", "person.fill", .yellow, value: model.server?.name) { AccountSettingsView(close: { dismiss() }) }
-                    row("Connection & Help", "wifi", .gray) { ConnectionSettingsView() }
+                    SettingsLink("Plex Account", "person.fill", .yellow, value: model.server?.name) { AccountSettingsView(close: { dismiss() }) }
+                    SettingsLink("Connection & Help", "wifi", .gray) { ConnectionSettingsView() }
                 } footer: {
                     Text("Epilogue \(PlexIdentity.version)")
                         .frame(maxWidth: .infinity)
@@ -43,16 +43,25 @@ struct SettingsView: View {
         let seconds = model.stats.today() + model.stats.today(music: true)
         return seconds < 60 ? "" : "\(TimeFormat.duration(seconds)) today"
     }
+}
 
-    private var downloads: String {
-        if !model.downloads.active.isEmpty { return "Downloading…" }
-        let count = model.downloads.entries.count
-        return count == 0 ? "None" : "\(count) saved"
+/// A page of the settings: its icon, its name and what it's set to.
+struct SettingsLink<Page: View>: View {
+    let title: String
+    let symbol: String
+    let color: Color
+    var value: String?
+    @ViewBuilder let page: () -> Page
+
+    init(_ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder page: @escaping () -> Page) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+        self.value = value
+        self.page = page
     }
 
-    private func row<Page: View>(
-        _ title: String, _ symbol: String, _ color: Color, value: String? = nil, @ViewBuilder page: @escaping () -> Page
-    ) -> some View {
+    var body: some View {
         NavigationLink(destination: page) {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
@@ -172,6 +181,7 @@ struct DownloadsView: View {
     @AppStorage("downloads.cellular") private var cellular = false
     @AppStorage(AppModel.downloadNextKey) private var downloadNext = false
     @AppStorage(AppModel.removeFinishedKey) private var removeFinished = false
+    @AppStorage("music.downloadQuality") private var downloadQuality = 0
     @State private var confirmClear = false
 
     var body: some View {
@@ -216,6 +226,7 @@ struct DownloadsView: View {
             } footer: {
                 Text("The next book is downloaded when you're most of the way through one. Finished books only leave this device, not your library.")
             }
+            musicSection
             Section {
                 ForEach(keys, id: \.self) { key in
                     if let entry = downloads.entries[key] {
@@ -244,13 +255,27 @@ struct DownloadsView: View {
         }
     }
 
+    private var musicSection: some View {
+        Section {
+            Picker("Download quality", selection: $downloadQuality) {
+                Text("Original").tag(0)
+                Text("MP3 320 kbps").tag(320)
+                Text("MP3 192 kbps").tag(192)
+                Text("MP3 128 kbps").tag(128)
+                Text("MP3 96 kbps").tag(96)
+            }
+        } header: {
+            Text("Music")
+        } footer: {
+            Text("Original keeps the file exactly as it is. Lower qualities are converted by your Plex server while downloading, which can be slow on a small NAS; if conversion isn't available the original is downloaded instead. Streaming always plays the original.")
+        }
+    }
+
     static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 }
 
 struct LibrarySettingsView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
-    @State private var imageBytes: Int64 = 0
 
     var body: some View {
         Form {
@@ -268,24 +293,33 @@ struct LibrarySettingsView: View {
                     Text("A text file you can save or send anywhere. A single book's are in the menu on its page.")
                 }
             }
-            Section {
-                Toggle("Save artwork for offline", isOn: $saveImages)
-                LabeledContent("Artwork cache", value: DownloadsView.size(imageBytes))
-                Button("Clear Offline Cache") {
-                    LibraryDiskCache.clear()
-                    Task {
-                        await ImagePipeline.shared.clear()
-                        imageBytes = await ImagePipeline.shared.byteCount()
-                    }
-                }
-            } header: {
-                Text("Offline Browsing")
-            } footer: {
-                Text("Your library details and artwork are saved on this device, so you can browse everything without a connection. Playing needs a download or a connection.")
-            }
+            OfflineBrowsingSection()
         }
         .navigationTitle("Library & Metadata")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct OfflineBrowsingSection: View {
+    @AppStorage(ImagePipeline.enabledKey) private var saveImages = true
+    @State private var imageBytes: Int64 = 0
+
+    var body: some View {
+        Section {
+            Toggle("Save artwork for offline", isOn: $saveImages)
+            LabeledContent("Artwork cache", value: DownloadsView.size(imageBytes))
+            Button("Clear Offline Cache") {
+                LibraryDiskCache.clear()
+                Task {
+                    await ImagePipeline.shared.clear()
+                    imageBytes = await ImagePipeline.shared.byteCount()
+                }
+            }
+        } header: {
+            Text("Offline Browsing")
+        } footer: {
+            Text("Your library details and artwork are saved on this device, so you can browse everything without a connection. Playing needs a download or a connection.")
+        }
         .task { imageBytes = await ImagePipeline.shared.byteCount() }
     }
 }
@@ -314,6 +348,7 @@ struct CloudSettingsView: View {
 struct AccountSettingsView: View {
     /// Closes the settings before the app goes somewhere else.
     let close: () -> Void
+    var music = false
     @Environment(AppModel.self) private var model
     @Environment(PlayerEngine.self) private var player
     @State private var confirmSignOut = false
@@ -323,12 +358,14 @@ struct AccountSettingsView: View {
             Section {
                 LabeledContent("Account", value: model.user?.displayName ?? "—")
                 LabeledContent("Server", value: model.server?.name ?? "—")
-                LabeledContent("Library", value: model.libraryTitle ?? "—")
+                if !music { LabeledContent("Library", value: model.libraryTitle ?? "—") }
             }
             Section {
-                Button("Switch Library") {
-                    close()
-                    Task { await model.switchLibrary() }
+                if !music {
+                    Button("Switch Library") {
+                        close()
+                        Task { await model.switchLibrary() }
+                    }
                 }
                 Button("Switch Server") {
                     close()

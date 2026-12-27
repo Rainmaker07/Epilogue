@@ -2,6 +2,9 @@ import Charts
 import SwiftUI
 
 struct StatsView: View {
+    /// Opened from the music settings: show music first.
+    var startsWithMusic = false
+    @State private var choseStart = false
     @Environment(AppModel.self) private var model
     @AppStorage("stats.music") private var music = false
     @State private var range = 7
@@ -68,6 +71,10 @@ struct StatsView: View {
         }
         .navigationTitle("Listening Stats")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if startsWithMusic, !choseStart { music = true }
+            choseStart = true
+        }
         .withRoutes()
         .sheet(isPresented: $showGoals) { GoalsEditor() }
     }
