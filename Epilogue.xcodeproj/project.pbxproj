@@ -56,6 +56,7 @@
 		4054E17CD889457058FE23D6 /* Fraunces-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A20C94E3456D48B5E928BB0D /* Fraunces-SemiBold.ttf */; };
 		40C34C2389A60526EB25F889 /* MusicPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973F4154481CEE61F13A7657 /* MusicPlayerView.swift */; };
 		411AA50D10BC2073A5B4CC5A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 01E1C6F6AA897577EC62746E /* Assets.xcassets */; };
+		435E35E2B4D59DC84857953D /* ConnectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AD6446BF9FB9C695894EEF /* ConnectionView.swift */; };
 		44F84261202C20DE8A5A02EF /* Fraunces-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 84000B5F80BB23CEBD591351 /* Fraunces-Bold.ttf */; };
 		4628A7AB864216FD85CBC04D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C06C847332521BE361381E9C /* Assets.xcassets */; };
 		467C000009A0986C1C939D71 /* Figtree-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4EAC3A25517E5778C308D4C1 /* Figtree-Bold.ttf */; };
@@ -274,6 +275,7 @@
 		396ABA5A373E1F6352E739CE /* WatchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchViews.swift; sourceTree = "<group>"; };
 		39A15AF646A1ABAE92F99A32 /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		42B1D168E777F85A09102F7A /* Book.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Book.swift; sourceTree = "<group>"; };
+		44AD6446BF9FB9C695894EEF /* ConnectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionView.swift; sourceTree = "<group>"; };
 		47FF4869453105195E5AB056 /* StringExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StringExtras.swift; sourceTree = "<group>"; };
 		4BE95093FC21E95E36E986F8 /* Literata-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Literata-Bold.ttf"; sourceTree = "<group>"; };
 		4EAC3A25517E5778C308D4C1 /* Figtree-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Figtree-Bold.ttf"; sourceTree = "<group>"; };
@@ -516,6 +518,7 @@
 			isa = PBXGroup;
 			children = (
 				2A78456566BF045F4A00452D /* AuthorsView.swift */,
+				44AD6446BF9FB9C695894EEF /* ConnectionView.swift */,
 				7F5934EE1F46A14CE2D0F580 /* HomeCustomizeView.swift */,
 				FCFD444468F3A98855400738 /* HomeListView.swift */,
 				2F9790F58BBB49E59A54797D /* HomeView.swift */,
@@ -1008,6 +1011,7 @@
 				F27E8486A28EC9E0442A7583 /* Chapter.swift in Sources */,
 				D52E5A8365DE689C9D348F74 /* CloudSync.swift in Sources */,
 				FEA7960B3FF41293675877AE /* Components.swift in Sources */,
+				435E35E2B4D59DC84857953D /* ConnectionView.swift in Sources */,
 				853F9D2D46C83120DB956A27 /* DownloadManager.swift in Sources */,
 				EDC196BB38E21024575A43DB /* EpilogueApp.swift in Sources */,
 				8C6688883BAA20E2048248E4 /* EpilogueIntents.swift in Sources */,
