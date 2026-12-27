@@ -40,13 +40,25 @@ struct CoverColor: Equatable {
         let found: (h: Double, s: Double, b: Double)
         if Double(colourful) >= Double(pixels.count) * 0.12 {
             // Neighbouring bins count along, so a colour that straddles two isn't split in half.
-            func around(_ i: Int) -> [Int] { [(i + bins - 1) % bins, i, (i + 1) % bins] }
-            let best = (0..<bins).max { around($0).reduce(0) { $0 + weight[$1] } < around($1).reduce(0) { $0 + weight[$1] } } ?? 0
-            let near = around(best)
-            let total = near.reduce(0) { $0 + weight[$1] }
-            found = hsb(near.reduce(0) { $0 + sums[$1].r } / total,
-                        near.reduce(0) { $0 + sums[$1].g } / total,
-                        near.reduce(0) { $0 + sums[$1].b } / total)
+            var best = 0
+            var most = 0.0
+            for i in 0..<bins {
+                let left: Double = weight[(i + bins - 1) % bins]
+                let right: Double = weight[(i + 1) % bins]
+                let around: Double = left + weight[i] + right
+                if around > most {
+                    most = around
+                    best = i
+                }
+            }
+            var r = 0.0, g = 0.0, b = 0.0, total = 0.0
+            for i in [(best + bins - 1) % bins, best, (best + 1) % bins] {
+                r += sums[i].r
+                g += sums[i].g
+                b += sums[i].b
+                total += weight[i]
+            }
+            found = hsb(r / total, g / total, b / total)
         } else {
             let count = Double(pixels.count)
             found = hsb(gray.r / count, gray.g / count, gray.b / count)
@@ -61,7 +73,10 @@ struct CoverColor: Equatable {
     var luminance: Double {
         let (r, g, b) = Self.rgb(hue, saturation, brightness)
         func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        let red: Double = 0.2126 * linear(r)
+        let green: Double = 0.7152 * linear(g)
+        let blue: Double = 0.0722 * linear(b)
+        return red + green + blue
     }
 
     static func from(_ image: UIImage) -> CoverColor {
@@ -78,17 +93,31 @@ struct CoverColor: Equatable {
             return true
         }
         guard drawn else { return neutral }
-        return pick((0..<(side * side)).map { i in
-            (r: Double(bytes[i * 4]) / 255, g: Double(bytes[i * 4 + 1]) / 255, b: Double(bytes[i * 4 + 2]) / 255)
-        })
+        var pixels: [(r: Double, g: Double, b: Double)] = []
+        pixels.reserveCapacity(side * side)
+        for start in stride(from: 0, to: bytes.count, by: 4) {
+            let r = Double(bytes[start]) / 255.0
+            let g = Double(bytes[start + 1]) / 255.0
+            let b = Double(bytes[start + 2]) / 255.0
+            pixels.append((r: r, g: g, b: b))
+        }
+        return pick(pixels)
     }
 
     private static func hsb(_ r: Double, _ g: Double, _ b: Double) -> (h: Double, s: Double, b: Double) {
         let high = max(r, g, b), spread = high - min(r, g, b)
         guard high > 0, spread > 0 else { return (0, 0, high) }
-        var hue = high == r ? (g - b) / spread : high == g ? (b - r) / spread + 2 : (r - g) / spread + 4
-        hue = (hue / 6).truncatingRemainder(dividingBy: 1)
-        return (hue < 0 ? hue + 1 : hue, spread / high, high)
+        var hue: Double
+        if high == r {
+            hue = (g - b) / spread
+        } else if high == g {
+            hue = (b - r) / spread + 2.0
+        } else {
+            hue = (r - g) / spread + 4.0
+        }
+        hue = (hue / 6.0).truncatingRemainder(dividingBy: 1.0)
+        if hue < 0 { hue += 1.0 }
+        return (h: hue, s: spread / high, b: high)
     }
 
     private static func rgb(_ h: Double, _ s: Double, _ v: Double) -> (Double, Double, Double) {

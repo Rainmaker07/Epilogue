@@ -165,13 +165,18 @@ final class CoverColorTests: XCTestCase {
 
     func testMostOfTheCoverWins() {
         let blue: Pixel = (0.35, 0.55, 0.85), red: Pixel = (0.8, 0.2, 0.15)
-        let found = CoverColor.pick([Pixel](repeating: blue, count: 70) + [Pixel](repeating: red, count: 30))
+        var pixels = [Pixel](repeating: blue, count: 70)
+        pixels.append(contentsOf: [Pixel](repeating: red, count: 30))
+        let found = CoverColor.pick(pixels)
         XCTAssertEqual(found.hue, 0.6, accuracy: 0.06)
     }
 
     func testWhiteTextStaysReadable() {
-        for pixel: Pixel in [(1, 1, 1), (1, 0.95, 0.2), (0.4, 0.9, 0.9), (0, 0, 0)] {
-            XCTAssertLessThanOrEqual(CoverColor.pick([Pixel](repeating: pixel, count: 16)).luminance, CoverColor.brightest)
+        let white: Pixel = (1, 1, 1), yellow: Pixel = (1, 0.95, 0.2)
+        let cyan: Pixel = (0.4, 0.9, 0.9), black: Pixel = (0, 0, 0)
+        for pixel in [white, yellow, cyan, black] {
+            let found = CoverColor.pick([Pixel](repeating: pixel, count: 16))
+            XCTAssertLessThanOrEqual(found.luminance, CoverColor.brightest)
         }
     }
 }
