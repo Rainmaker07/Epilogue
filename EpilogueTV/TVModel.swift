@@ -47,7 +47,9 @@ final class TVModel {
     private(set) var bookPlaylists: [TVGroup] = []
     private(set) var musicPlaylists: [PlexMetadata] = []
     private(set) var fractions: [String: Double] = [:]
-    private(set) var readingList: [String] = UserDefaults.standard.stringArray(forKey: "tv.readingList") ?? []
+    /// Each server has its own reading list: their books have their own numbers.
+    private(set) var readingList: [String] = []
+    @ObservationIgnored var onSignOut: (() -> Void)?
     private(set) var finishedOverrides: [String: Bool] = [:]
     var tab = 0
 
@@ -66,6 +68,7 @@ final class TVModel {
             return
         }
         server = saved
+        loadReadingList()
         bookSectionIDs = storedLibraryIDs(defaults, idsKey: "tv.bookSections", legacyKey: "tv.bookSection")
         musicSectionIDs = storedLibraryIDs(defaults, idsKey: "tv.musicSections", legacyKey: "tv.musicSection")
         if bookSectionIDs.isEmpty && musicSectionIDs.isEmpty {
@@ -114,6 +117,7 @@ final class TVModel {
     func signOut() {
         pollTask?.cancel()
         leaveServer()
+        onSignOut?()
         Keychain.set(nil, for: "tv.accountToken")
         Keychain.set(nil, for: "tv.serverToken")
         for key in ["tv.server", "tv.bookSection", "tv.musicSection", "tv.bookSections", "tv.musicSections"] {
@@ -134,7 +138,6 @@ final class TVModel {
         onLeaveServer?()
         clearLibrary()
         readingList = []
-        defaults.removeObject(forKey: "tv.readingList")
         TVStats.shared.clearHistory()
         TVBookmarks.shared.clear()
     }
@@ -188,6 +191,7 @@ final class TVModel {
         }
         save(chosen)
         server = chosen
+        loadReadingList()
         errorMessage = nil
         phase = .choosingLibraries
         await loadSections()
@@ -298,6 +302,15 @@ final class TVModel {
     private func findServer() async -> Bool {
         guard let current = server, let accountToken else { return false }
         if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return true }
+        for url in savedAddresses where url != current.baseURL {
+            guard await PlexServer.identity(url, timeout: 2) == current.machineIdentifier,
+                  server?.machineIdentifier == current.machineIdentifier else { continue }
+            var updated = current
+            updated.baseURL = url
+            save(updated)
+            server = updated
+            return true
+        }
         guard let resources = try? await PlexTV.servers(token: accountToken),
               let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
               let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else { return false }
@@ -457,7 +470,80 @@ final class TVModel {
 
     func toggleReadingList(_ book: PlexMetadata) {
         if let index = readingList.firstIndex(of: book.ratingKey) { readingList.remove(at: index) } else { readingList.append(book.ratingKey) }
-        defaults.set(readingList, forKey: "tv.readingList")
+        guard let server else { return }
+        defaults.set(readingList, forKey: readingListKey(server))
+    }
+
+    private func readingListKey(_ server: PlexServer) -> String { "tv.readingList.\(server.machineIdentifier)" }
+
+    private func loadReadingList() {
+        guard let server else { return }
+        // Older versions kept one list for whatever server was chosen.
+        if let old = defaults.stringArray(forKey: "tv.readingList") {
+            defaults.set(old, forKey: readingListKey(server))
+            defaults.removeObject(forKey: "tv.readingList")
+        }
+        readingList = defaults.stringArray(forKey: readingListKey(server)) ?? []
+    }
+
+    /// The next unfinished book of the series this one belongs to.
+    func nextInSeries(after id: String) -> PlexMetadata? {
+        guard let list = series.first(where: { $0.books.contains { $0.ratingKey == id } })?.books,
+              let index = list.firstIndex(where: { $0.ratingKey == id }) else { return nil }
+        return list[(index + 1)...].first { !isFinished($0) }
+    }
+
+    // MARK: Connection
+
+    /// The account's servers, for the connection page (unlike `loadServers`, it never picks one by itself).
+    func listServers() async {
+        guard let accountToken, let found = try? await PlexTV.servers(token: accountToken) else { return }
+        servers = found
+    }
+
+    /// Checks the server connection and an actual audio request, and describes the result in plain text.
+    func testConnection() async -> String {
+        guard let server else { return "Not connected to a server." }
+        let base = server.baseURL
+        let started = Date()
+        let reachable = await PlexServer.isReachable(base, token: server.token, timeout: 8)
+        var lines = ["Server answers: \(reachable ? "yes" : "no") (\(Int(Date().timeIntervalSince(started) * 1000)) ms)"]
+        if let book = books.first ?? musicAlbums.first, let part = (try? await server.children(book.ratingKey))?.first?.part {
+            let begun = Date()
+            let result = await PlexHTTP.probe(server.streamURL(partKey: part.key))
+            lines.append("Audio request (\(book.title)): \(result) (\(Int(Date().timeIntervalSince(begun) * 1000)) ms)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func addressKey(_ server: PlexServer) -> String { "tv.addresses.\(server.machineIdentifier)" }
+
+    /// Addresses you added for the current server, tried whenever the one in use stops answering.
+    var savedAddresses: [URL] {
+        guard let server else { return [] }
+        return (defaults.stringArray(forKey: addressKey(server)) ?? []).compactMap { URL(string: $0) }
+    }
+
+    func removeAddress(_ url: URL) {
+        guard let server else { return }
+        defaults.set(savedAddresses.map(\.absoluteString).filter { $0 != url.absoluteString }, forKey: addressKey(server))
+    }
+
+    /// Connects to the current server at this address and remembers it. Returns what went wrong, or nil.
+    func useAddress(_ url: URL) async -> String? {
+        guard let current = server else { return "Choose a server first." }
+        guard let found = await PlexServer.identity(url, timeout: 8) else { return "Nothing answered at that address." }
+        guard found == current.machineIdentifier else { return "A different server answers there. Choose it in the list of servers instead." }
+        guard await PlexServer.isReachable(url, token: current.token, timeout: 8) else { return "The server there didn't accept your account." }
+        guard server?.machineIdentifier == current.machineIdentifier else { return nil }
+        if !savedAddresses.contains(url) {
+            defaults.set(savedAddresses.map(\.absoluteString) + [url.absoluteString], forKey: addressKey(current))
+        }
+        var updated = current
+        updated.baseURL = url
+        save(updated)
+        server = updated
+        return nil
     }
 
     var readingListBooks: [PlexMetadata] { readingList.compactMap { id in books.first { $0.ratingKey == id } } }

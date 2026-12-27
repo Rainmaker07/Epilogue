@@ -77,7 +77,7 @@ struct TVStatsTiles: View {
             tile("flame", "\(stats.streak) day\(stats.streak == 1 ? "" : "s")", "Listening streak")
             tile("checkmark.circle", "\(model.finishedBooks.count)", "Books finished")
         }
-        .padding(.horizontal, 60)
+        .padding(.horizontal, 14)
     }
 
     private func tile(_ icon: String, _ value: String, _ caption: String) -> some View {
@@ -114,7 +114,9 @@ struct TVHomeTab: View {
     @ViewBuilder private func section(_ section: TVHomeSection) -> some View {
         switch section {
         case .stats:
-            TVStatsTiles()
+            NavigationLink { TVStatsView() } label: { TVStatsTiles().padding(.vertical, 14) }
+                .buttonStyle(.card)
+                .padding(.horizontal, 60)
         case .continueListening:
             if !model.continueListening.isEmpty {
                 TVSectionTitle("Continue Listening")
@@ -199,9 +201,17 @@ struct TVBooksTab: View {
     @State private var filter = TVBookFilter.all
     @State private var sort = TVBookSort.title
     @State private var reversed = false
+    @State private var query = ""
 
     private var filtered: [PlexMetadata] {
         var list = model.books
+        let text = query.trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty {
+            list = list.filter { book in
+                book.title.localizedStandardContains(text) || book.authorName.localizedStandardContains(text)
+                    || book.collections.contains { $0.tag.localizedStandardContains(text) }
+            }
+        }
         switch filter {
         case .all: break
         case .unfinished: list = list.filter { !model.isFinished($0) }
@@ -296,8 +306,12 @@ struct TVBooksTab: View {
         }
         .padding(.horizontal, 60)
 
+        TextField("Search title, author, series", text: $query)
+            .frame(maxWidth: 700)
+            .padding(.horizontal, 60)
+
         if list.isEmpty && !model.books.isEmpty {
-            Text("No books match this filter.").foregroundStyle(.secondary).padding(.horizontal, 60)
+            Text("No books match.").foregroundStyle(.secondary).padding(.horizontal, 60)
         }
         if let groups = letterGroups {
             ForEach(groups, id: \.letter) { group in

@@ -60,6 +60,16 @@ final class TVPlayer {
     private(set) var shuffle = false
     private(set) var repeatMode: RepeatMode = .off
     private(set) var rate: Float = 1
+    /// True when the book that's playing has a speed of its own.
+    private(set) var hasOwnRate = false
+    /// Where you were (on the book's timeline) before a jump, offered for a short while as a way back.
+    private(set) var jumpOrigin: TimeInterval?
+    @ObservationIgnored private var jumpClear: Task<Void, Never>?
+    /// A book played to its end by itself. Returns true when another book follows.
+    @ObservationIgnored var onBookEnded: ((String) -> Bool)?
+    /// The next file, opened ahead of time (in the idle player) so it follows without a pause.
+    @ObservationIgnored private var upcoming: (id: String, url: URL, item: AVPlayerItem)?
+    @ObservationIgnored private let reports = PlexReports()
     private(set) var lyrics: Lyrics?
     private(set) var ratings: [String: Double] = [:]
     private(set) var sleepDeadline: Date?
@@ -88,6 +98,17 @@ final class TVPlayer {
     @ObservationIgnored private var chapterItemID: String?
     @ObservationIgnored private var originalItems: [TVPlayItem] = []
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2]
+    private static let generalRateKey = "tv.rate"
+    private static let bookRatesKey = "tv.bookRates"
+    static var generalRate: Float {
+        let saved = UserDefaults.standard.double(forKey: generalRateKey)
+        return saved > 0 ? Float(saved) : 1
+    }
+    private static var bookRates: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: bookRatesKey) as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: bookRatesKey) }
+    }
+    static let playNextKey = "tv.playNext"
     static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "tv.leveling") as? Bool ?? true }
 
     @ObservationIgnored private var player = AVPlayer()
@@ -125,6 +146,9 @@ final class TVPlayer {
 
     /// Chapters of a single-file audiobook: marks inside the file first, then Plex's list.
     static func loadChapters(for item: TVPlayItem, server: PlexServer) async -> [Chapter] {
+        // The file's address on the server changes when it is replaced.
+        let saved = [server.machineIdentifier, item.id, item.partKey ?? ""].joined(separator: "-")
+        if let kept = ChapterCache.load(saved), kept.count > 1 { return kept.clamped(to: item.duration) }
         var found = await MP4Chapters.read(url: item.url)
         if found.count < 2, let meta = try? await server.cachedList(
             "/library/metadata/\(item.id)", [("includeChapters", "1")], suffix: "chapters-\(item.id)"
@@ -136,11 +160,13 @@ final class TVPlayer {
                                      start: TimeInterval(start) / 1000, end: TimeInterval(end) / 1000))
             }
         }
+        if found.count > 1 { ChapterCache.save(found, saved) }
         found = found.clamped(to: item.duration)
         return found.count > 1 ? found : []
     }
 
     init() {
+        reports.server = { [weak self] in self?.server }
         configureRemoteCommands()
         observeAudioSession()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -167,6 +193,40 @@ final class TVPlayer {
         return item
     }
 
+    /// The files of a book, ready to play, and where each starts on the book's timeline.
+    static func bookItems(_ book: PlexMetadata, tracks: [PlexMetadata], server: PlexServer) -> [TVPlayItem] {
+        var offset: TimeInterval = 0
+        return tracks.compactMap { track in
+            let start = offset
+            offset += track.seconds
+            return item(
+                for: track, server: server,
+                title: tracks.count > 1 ? track.title : book.title,
+                subtitle: tracks.count > 1 ? book.title : book.authorName,
+                thumb: book.thumb, isBook: true, bookID: book.ratingKey, bookStart: start
+            )
+        }
+    }
+
+    /// Plays a book from its start (the next one of a series).
+    func startBook(_ book: PlexMetadata, server: PlexServer) async {
+        guard let tracks = try? await server.cachedChildren(book.ratingKey) else { return }
+        let ordered = tracks.filter { $0.part != nil }
+            .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
+        let items = Self.bookItems(book, tracks: ordered, server: server)
+        guard !items.isEmpty else { return }
+        // Already started before: carry on where it was left.
+        let started = ordered.filter { $0.part != nil && ($0.viewOffset ?? 0) > 0 }
+            .max { ($0.lastViewedAt ?? 0) < ($1.lastViewedAt ?? 0) }
+        let index = started.flatMap { track in items.firstIndex { $0.id == track.ratingKey } } ?? 0
+        let offset = started.map { TimeInterval($0.viewOffset ?? 0) / 1000 } ?? 0
+        let timer = sleepDeadline
+        let onScreen = showsNowPlaying
+        start(items, at: index, offset: offset, server: server)
+        sleepDeadline = timer
+        showsNowPlaying = onScreen
+    }
+
     /// A song straight from Plex metadata (search results, song lists, playlists).
     static func songItem(_ track: PlexMetadata, server: PlexServer) -> TVPlayItem? {
         item(for: track, server: server, subtitle: track.originalTitle?.nonEmpty ?? track.grandparentTitle ?? "",
@@ -188,6 +248,8 @@ final class TVPlayer {
 
     func start(_ items: [TVPlayItem], at index: Int, offset: TimeInterval = 0, server: PlexServer) {
         guard items.indices.contains(index) else { return }
+        // Picking another chapter of the open book from its page is a jump too.
+        let origin = items[index].bookID != nil && items[index].bookID == currentBookID && !atEnd ? bookPosition : nil
         report("stopped")           // the old item, before it is replaced
         loadedItem = nil
         TVStats.shared.flush()
@@ -199,7 +261,20 @@ final class TVPlayer {
         skipMimeHint = false
         errorMessage = nil
         clearSleep()
+        dropUpcoming()
+        let book = items[index].bookID
+        if let book {
+            let own = Self.bookRates[book]
+            hasOwnRate = own != nil
+            rate = own.map { Float($0) } ?? Self.generalRate
+        } else {
+            hasOwnRate = false
+            rate = 1
+        }
+        jumpClear?.cancel()
+        jumpOrigin = nil
         load(index, offset: offset)
+        if let origin { rememberJump(from: origin, to: items[index].bookStart + offset) }
         showsNowPlaying = true
     }
 
@@ -209,6 +284,9 @@ final class TVPlayer {
         TVStats.shared.flush()
         finishFade()
         removeObservers()
+        dropUpcoming()
+        jumpClear?.cancel()
+        jumpOrigin = nil
         idle.pause()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -247,7 +325,16 @@ final class TVPlayer {
         prepareSession()
         removeObservers()
         let item = items[newIndex]
-        let playerItem = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: item.url, mime: skipMimeHint ? nil : item.mimeType))
+        // Use the file opened ahead of time, if it's this one.
+        var ready: AVPlayerItem?
+        if fade == 0, offset < 1, !skipMimeHint, let upcoming, upcoming.id == item.id, upcoming.url == item.url,
+           upcoming.item.status != .failed, idle.currentItem === upcoming.item {
+            ready = upcoming.item
+            self.upcoming = nil
+        } else {
+            dropUpcoming()
+        }
+        let playerItem = ready ?? makeItem(item, mime: skipMimeHint ? nil : item.mimeType)
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main
         ) { [weak self] _ in
@@ -265,7 +352,12 @@ final class TVPlayer {
         }
         finishFade()
         var outgoing: AVPlayer?
-        if fade > 0, player.currentItem != nil {
+        if ready != nil {
+            player.pause()
+            swap(&player, &idle)
+            idle.replaceCurrentItem(with: nil)
+            player.volume = 1
+        } else if fade > 0, player.currentItem != nil {
             outgoing = player
             swap(&player, &idle)        // the other player becomes the active one
         }
@@ -275,8 +367,8 @@ final class TVPlayer {
         itemStarted = false
         needsReload = false
         atEnd = false
-        player.replaceCurrentItem(with: playerItem)
-        if !item.isBook, EQSettings.shared.enabled { Task { await EQTap.attach(to: playerItem) } }
+        if ready == nil { player.replaceCurrentItem(with: playerItem) }
+        attachSound(to: playerItem, isBook: item.isBook)
         if !sameItem { chapters = []; chapterItemID = item.id }
         position = offset
         let token = beginSeek()
@@ -315,8 +407,85 @@ final class TVPlayer {
         if autoplay { report("playing") }
     }
 
+    private func makeItem(_ item: TVPlayItem, mime: String?) -> AVPlayerItem {
+        let playerItem = AVPlayerItem(asset: PlexStreamLoader.makeAsset(url: item.url, mime: mime))
+        // Speeding through pauses changes the speed all the time; this one handles that best for speech.
+        if item.isBook { playerItem.audioTimePitchAlgorithm = VoiceTap.skipsSilence ? .timeDomain : .spectral }
+        return playerItem
+    }
+
+    /// The equalizer for songs; voice boost and silence skipping for books.
+    private func attachSound(to item: AVPlayerItem, isBook: Bool) {
+        if !isBook {
+            if EQSettings.shared.enabled, item.audioMix == nil { Task { await EQTap.attach(to: item) } }
+            return
+        }
+        guard VoiceTap.boost || VoiceTap.skipsSilence else { item.audioMix = nil; return }
+        Task {
+            await VoiceTap.attach(to: item) { [weak self, weak item] silent in
+                MainActor.assumeIsolated {
+                    guard let self, let item else { return }
+                    self.silenceChanged(silent, in: item)
+                }
+            }
+        }
+    }
+
+    /// Hurries through a pause and returns to normal as soon as the reading continues.
+    private func silenceChanged(_ silent: Bool, in item: AVPlayerItem) {
+        guard item === player.currentItem, isPlaying, player.timeControlStatus == .playing else { return }
+        player.rate = silent && VoiceTap.skipsSilence ? max(rate * 2, 3) : rate
+    }
+
+    /// Voice boost or skipping silences was switched on or off.
+    func voiceSettingsChanged() {
+        dropUpcoming()
+        guard current?.isBook == true, let item = player.currentItem else { return }
+        item.audioMix = nil
+        if isPlaying { player.rate = rate }
+        attachSound(to: item, isBook: true)
+    }
+
+    private func dropUpcoming() {
+        if let upcoming, idle.currentItem === upcoming.item { idle.replaceCurrentItem(with: nil) }
+        upcoming = nil
+    }
+
+    /// Opens the next file shortly before this one ends.
+    private func prepareUpcoming() {
+        let next = index + 1
+        guard upcoming == nil, fadeOutgoing == nil, isPlaying, repeatMode != .one, !sleepAtEnd, items.indices.contains(next),
+              current?.isBook == true || Self.crossfadeSeconds == 0,
+              duration - position < 40 * Double(max(1, rate)), duration - position > 1 else { return }
+        let item = items[next]
+        let playerItem = makeItem(item, mime: item.mimeType)
+        idle.pause()
+        idle.replaceCurrentItem(with: playerItem)
+        idle.volume = 1
+        attachSound(to: playerItem, isBook: item.isBook)
+        upcoming = (item.id, item.url, playerItem)
+    }
+
+    /// At launch: the server that waiting reports are for.
+    func serve(_ server: PlexServer) {
+        if self.server == nil { self.server = server }
+        deliverReports()
+    }
+
+    /// Sends what couldn't reach Plex earlier.
+    func deliverReports() { Task { await reports.deliver() } }
+
+    /// The account was signed out.
+    func forgetReports() { reports.clear() }
+
     /// The same server now has another address: use it for everything still to come.
     func adopt(_ newServer: PlexServer) {
+        // Another server, with nothing open: waiting reports for it can go now.
+        if current == nil, server?.machineIdentifier != newServer.machineIdentifier {
+            server = newServer
+            deliverReports()
+            return
+        }
         guard let server, server.machineIdentifier == newServer.machineIdentifier, server != newServer else { return }
         self.server = newServer
         func moved(_ item: TVPlayItem) -> TVPlayItem {
@@ -325,9 +494,11 @@ final class TVPlayer {
             item.url = newServer.streamURL(partKey: key)
             return item
         }
+        dropUpcoming()
         items = items.map(moved)
         originalItems = originalItems.map(moved)
         loadedItem = loadedItem.map(moved)
+        deliverReports()
     }
 
     private func itemFailed(_ item: AVPlayerItem) {
@@ -357,9 +528,13 @@ final class TVPlayer {
     }
 
     private func itemEnded() {
-        if let server, let finished = loadedItem {
-            Task { try? await server.scrobble(finished.id) }
-            if let book = finished.bookID, index == items.count - 1 { onBookProgress?(book, 1) }
+        var endedBook: String?
+        if let finished = loadedItem {
+            reportFinished(finished)
+            if let book = finished.bookID, index == items.count - 1 {
+                onBookProgress?(book, 1)
+                endedBook = book
+            }
         }
         loadedItem = nil            // scrobbled: a late position report would undo it
         TVStats.shared.flush()
@@ -374,8 +549,10 @@ final class TVPlayer {
         } else {
             atEnd = true
             isPlaying = false
-            clearSleep()
             updateNowPlaying()
+            // The next book of the series takes over, and the sleep timer keeps running for it.
+            if let endedBook, !stopHere, onBookEnded?(endedBook) == true { return }
+            clearSleep()
         }
     }
 
@@ -428,10 +605,33 @@ final class TVPlayer {
 
     func skip(by seconds: TimeInterval) { seek(to: position + seconds) }
 
-    func seek(to time: TimeInterval) {
+    /// Remembers the place before a jump in a book. Several skips in a row count as one.
+    private func rememberJump(from origin: TimeInterval, to target: TimeInterval) {
+        guard current?.isBook == true else { return }
+        let start = jumpOrigin ?? origin
+        jumpOrigin = abs(target - start) > 20 ? start : nil
+        jumpClear?.cancel()
+        jumpClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { self?.jumpOrigin = nil }
+        }
+    }
+
+    /// Goes back to where you were before the last jump.
+    func undoJump() {
+        guard let origin = jumpOrigin, let target = items.lastIndex(where: { $0.bookStart <= origin }) else { return }
+        jumpClear?.cancel()
+        jumpOrigin = nil
+        let offset = origin - items[target].bookStart
+        if target == index { seek(to: offset, isJump: false) } else { load(target, offset: offset, autoplay: isPlaying) }
+    }
+
+    func seek(to time: TimeInterval, isJump: Bool = true) {
         guard current != nil else { return }
         finishFade()
         let target = min(max(0, time), max(0, duration - 0.5))
+        if isJump, !atEnd { rememberJump(from: bookPosition, to: (current?.bookStart ?? 0) + target) }
+        if duration - target > 60 { dropUpcoming() }
         position = target
         atEnd = false
         if needsReload || player.currentItem == nil || player.currentItem?.status == .failed {
@@ -491,12 +691,13 @@ final class TVPlayer {
             clearSleep()
             return
         }
+        prepareUpcoming()
         let fadeSeconds = Self.crossfadeSeconds
         if fadeSeconds > 0, !sleepAtEnd, fadeOutgoing == nil, !item.isBook, repeatMode != .one, duration > 0 {
             let following = index + 1 < items.count ? index + 1 : (repeatMode == .all ? 0 : nil)
             let length = min(fadeSeconds, duration / 3)
             if let following, position > 1, duration - position <= length {
-                if let server { Task { try? await server.scrobble(item.id) } }
+                reportFinished(item)
                 loadedItem = nil
                 load(following, offset: 0, fade: length)
             }
@@ -544,6 +745,7 @@ final class TVPlayer {
 
     func jump(to newIndex: Int) {
         guard items.indices.contains(newIndex) else { return }
+        rememberJump(from: bookPosition, to: items[newIndex].bookStart)
         load(newIndex, offset: 0)
     }
 
@@ -551,6 +753,7 @@ final class TVPlayer {
         guard let removed = items.firstIndex(where: { $0.id == id }), removed != index else { return }
         items.remove(at: removed)
         originalItems.removeAll { $0.id == id }
+        dropUpcoming()
         if removed < index { index -= 1 }
     }
 
@@ -559,11 +762,13 @@ final class TVPlayer {
         let item = items.remove(at: from)
         if from < index { index -= 1 }
         items.insert(item, at: index + 1)
+        dropUpcoming()
     }
 
     func toggleShuffle() {
         guard let now = current else { return }
         shuffle.toggle()
+        dropUpcoming()
         if shuffle {
             var rest = items
             rest.remove(at: index)
@@ -575,7 +780,10 @@ final class TVPlayer {
         }
     }
 
-    func cycleRepeat() { repeatMode = repeatMode.next }
+    func cycleRepeat() {
+        repeatMode = repeatMode.next
+        dropUpcoming()
+    }
 
     // MARK: Speed, sleep timer
 
@@ -584,11 +792,28 @@ final class TVPlayer {
         setRate(next)
     }
 
+    /// For a book the speed is remembered: for this one, or for every book without its own.
     func setRate(_ value: Float) {
         rate = value
+        if let book = currentBookID {
+            if hasOwnRate { Self.bookRates[book] = Double(value) }
+            else { UserDefaults.standard.set(Double(value), forKey: Self.generalRateKey) }
+        }
         player.defaultRate = value
         if isPlaying { player.rate = value }
         updateNowPlaying()
+    }
+
+    /// Gives this book a speed of its own, or lets it follow the general speed again.
+    func setOwnRate(_ own: Bool) {
+        guard let book = currentBookID, own != hasOwnRate else { return }
+        hasOwnRate = own
+        if own {
+            Self.bookRates[book] = Double(rate)
+        } else {
+            Self.bookRates[book] = nil
+            setRate(Self.generalRate)
+        }
     }
 
     func setSleep(_ option: TVSleepOption?) {
@@ -596,6 +821,7 @@ final class TVPlayer {
         switch option {
         case .minutes(let m): sleepDeadline = Date().addingTimeInterval(TimeInterval(m * 60))
         case .endOfChapter:
+            dropUpcoming()
             sleepAtEnd = true
             sleepStop = currentChapter?.end ?? duration
         case nil: break
@@ -638,7 +864,13 @@ final class TVPlayer {
             let total = items.reduce(0) { $0 + $1.duration }
             if total > 0, item.bookStart + time > 1 { onBookProgress?(book, (item.bookStart + time) / total) }
         }
-        Task { try? await server.timeline(ratingKey: item.id, state: state, time: time, duration: item.duration) }
+        reports.add(PlexReport(kind: .progress, machine: server.machineIdentifier, id: item.id, book: item.bookID ?? item.id,
+                               state: state, time: time, duration: item.duration))
+    }
+
+    private func reportFinished(_ item: TVPlayItem) {
+        guard let server else { return }
+        reports.add(PlexReport(kind: .finished, machine: server.machineIdentifier, id: item.id, book: item.bookID ?? item.id))
     }
 
     // MARK: System integration

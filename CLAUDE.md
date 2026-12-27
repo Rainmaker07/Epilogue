@@ -17,16 +17,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-- Undo a jump: "Back to 3:12:40" after a big skip.
-- Speed in 0.05 steps, and a speed per book ("Only for this book").
-- Voice boost and skip silences (off by default).
-- Play next in series when a book ends (off by default).
-- Listening that couldn't reach Plex is kept and sent later, in order (`PlexReports`); saved chapter lists on disk; the next file is preloaded.
-- Search field in the Books tab.
-- Book page: one line of facts instead of tiles.
-- Stats split into audiobooks and music, daily and yearly goals, yearly overview.
-- Reading list per server; settings sorted into short pages.
-- Connection screen: check it, switch server or library, add a server address by hand (tried again when the current one stops answering).
+None.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.

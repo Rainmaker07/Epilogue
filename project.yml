@@ -196,6 +196,9 @@ targets:
           - MP4Chapters.swift
           - Chapter.swift
           - MusicEQ.swift
+          - PlaybackSupport.swift
+          - VoiceDSP.swift
+          - VoiceTap.swift
       - path: Epilogue/Model
         includes:
           - NetworkMonitor.swift
@@ -204,6 +207,7 @@ targets:
           - Formatting.swift
           - Music.swift
           - StringExtras.swift
+          - PlexReports.swift
       - path: Epilogue/Views/Components
         includes: [MarqueeText.swift, Typeface.swift]
       - path: Epilogue/Resources/Fonts

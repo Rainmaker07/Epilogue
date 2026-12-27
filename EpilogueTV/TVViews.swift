@@ -291,7 +291,6 @@ struct TVBookDetail: View {
             sidebar.frame(width: 500, alignment: .leading)
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    statTiles
                     if let summary = book.summary?.nonEmpty { about(summary) }
                     Picker("Section", selection: $tab) {
                         ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -363,23 +362,10 @@ struct TVBookDetail: View {
 
     private func play(at position: TimeInterval) {
         guard let server = model.server, !tracks.isEmpty else { return }
-        var starts: [TimeInterval] = []
-        var offset: TimeInterval = 0
-        for track in tracks {
-            starts.append(offset)
-            offset += track.seconds
-        }
-        let items = tracks.enumerated().compactMap { index, track in
-            TVPlayer.item(
-                for: track, server: server,
-                title: tracks.count > 1 ? track.title : book.title,
-                subtitle: tracks.count > 1 ? book.title : book.authorName,
-                thumb: book.thumb, isBook: true,
-                bookID: book.ratingKey, bookStart: starts[index]
-            )
-        }
-        let index = starts.lastIndex { $0 <= position } ?? 0
-        player.start(items, at: index, offset: max(0, position - starts[index]), server: server)
+        let items = TVPlayer.bookItems(book, tracks: tracks, server: server)
+        guard !items.isEmpty else { return }
+        let index = items.lastIndex { $0.bookStart <= position } ?? 0
+        player.start(items, at: index, offset: max(0, position - items[index].bookStart), server: server)
     }
 
     private func resume() {
@@ -401,10 +387,20 @@ struct TVBookDetail: View {
 
     // MARK: Left side
 
+    /// "24h 38m • 1851 • 135 chapters"
+    private var facts: String {
+        let count = fileChapters.count > 1 ? fileChapters.count : tracks.count
+        var parts: [String] = []
+        if total > 0 { parts.append(TimeFormat.duration(total)) }
+        if let year = book.year { parts.append(String(year)) }
+        if count > 1 { parts.append("\(count) chapters") }
+        return parts.joined(separator: " \u{2022} ")
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 14) {
             TVCover(url: model.imageURL(book.thumb, size: 1024), title: book.title)
-                .frame(width: 460, height: 460)
+                .frame(width: 420, height: 420)
                 .shadow(color: .black.opacity(0.5), radius: 40, y: 24)
                 .padding(.bottom, 16)
             Text(book.title)
@@ -413,6 +409,9 @@ struct TVBookDetail: View {
             Text(book.authorName)
                 .font(.ui(.title3, .medium))
                 .foregroundStyle(TVTheme.cream.opacity(0.85))
+            if !facts.isEmpty {
+                Text(facts).font(.ui(.callout)).foregroundStyle(.secondary)
+            }
             Button { resume() } label: {
                 Label(playTitle, systemImage: "play.fill")
                     .font(.ui(.title3, .semibold))
@@ -443,32 +442,6 @@ struct TVBookDetail: View {
     }
 
     // MARK: Right side
-
-    private var statTiles: some View {
-        HStack(spacing: 20) {
-            if let year = book.year { tile("Published", String(year)) }
-            if total > 0 { tile("Length", TimeFormat.duration(total)) }
-            if let publisher = book.studio?.nonEmpty { tile("Publisher", publisher) }
-            if let added = book.addedAt {
-                tile("Added", Date(timeIntervalSince1970: TimeInterval(added)).formatted(date: .abbreviated, time: .omitted))
-            }
-        }
-        // Focusable so scrolling back up brings the tiles into view.
-        .focusable()
-    }
-
-    private func tile(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 6) {
-            Text(label).font(.ui(.callout)).foregroundStyle(.secondary)
-            Text(value)
-                .font(.display(.title3, .bold))
-                .lineLimit(2).minimumScaleFactor(0.6).multilineTextAlignment(.center)
-        }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity)
-        .frame(height: 140)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
 
     private func about(_ summary: String) -> some View {
         Button { summaryExpanded.toggle() } label: {
@@ -548,6 +521,10 @@ struct TVBookDetail: View {
         rows.append(("Released", released))
         rows.append(("Publisher", publisher))
         rows.append(("Files", files))
+        let added: String = book.addedAt.map {
+            Date(timeIntervalSince1970: TimeInterval($0)).formatted(date: .abbreviated, time: .omitted)
+        } ?? ""
+        rows.append(("Added", added))
         rows.append(("Genres", genres))
         rows.append(("Collections", collections))
         return rows.filter { !$0.1.isEmpty }
@@ -699,6 +676,7 @@ struct TVNowPlayingView: View {
     @Environment(TVPlayer.self) private var player
     @State private var showQueue = false
     @State private var showLyrics = false
+    @State private var showSpeed = false
     @State private var markedAt: TimeInterval = -1
 
     private var isBook: Bool { player.current?.isBook ?? false }
@@ -729,6 +707,12 @@ struct TVNowPlayingView: View {
                          : (player.current?.subtitle ?? ""))
                         .font(.ui(.title2)).foregroundStyle(.secondary)
                     TVScrubber()
+                    if let origin = player.jumpOrigin {
+                        Button { player.undoJump() } label: {
+                            Label("Back to \(TimeFormat.clock(origin))", systemImage: "arrow.uturn.backward")
+                                .font(.ui(.headline).monospacedDigit())
+                        }
+                    }
                     HStack(spacing: 30) {
                         Button { player.previous() } label: { Image(systemName: "backward.end.fill") }
                         Button { player.skip(by: -15) } label: { Image(systemName: "gobackward.15") }
@@ -762,8 +746,10 @@ struct TVNowPlayingView: View {
                                 Image(systemName: marked ? "bookmark.fill" : "bookmark")
                             }
                         }
-                        Button { player.cycleSpeed() } label: {
-                            Text(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))
+                        Button {
+                            if isBook { showSpeed = true } else { player.cycleSpeed() }
+                        } label: {
+                            Text(TimeFormat.speed(player.rate))
                         }
                         Menu {
                             Button("Off") { player.setSleep(nil) }
@@ -787,6 +773,7 @@ struct TVNowPlayingView: View {
         }
         .onPlayPauseCommand { player.togglePlayPause() }
         .sheet(isPresented: $showQueue) { TVQueueView() }
+        .sheet(isPresented: $showSpeed) { TVSpeedView() }
         .sheet(isPresented: $showLyrics) { TVLyricsView() }
         .tvAlert(Binding(get: { player.errorMessage }, set: { player.errorMessage = $0 }), when: true)
     }
@@ -820,53 +807,6 @@ extension View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(message.wrappedValue ?? "")
-        }
-    }
-}
-
-// MARK: - Settings
-
-struct TVSettingsTab: View {
-    @Environment(TVModel.self) private var model
-    @Environment(TVPlayer.self) private var player
-    @AppStorage("tv.leveling") private var leveling = true
-    @AppStorage("tv.crossfade") private var crossfade = 0.0
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Plex") {
-                    LabeledContent("Server", value: model.server?.name ?? "—")
-                    Button("Change Server") { model.changeServer() }
-                    Button("Change Libraries") { model.changeLibraries() }
-                    Button("Refresh Library") { Task { await model.refresh() } }
-                }
-                Section("Home") {
-                    NavigationLink("Home Layout") { TVHomeCustomizeView() }
-                }
-                Section("Appearance") {
-                    NavigationLink { TypefaceSettingsView() } label: {
-                        LabeledContent("Font", value: TypefaceSetting.shared.choice.name)
-                    }
-                }
-                Section("Music") {
-                    Toggle("Volume leveling", isOn: $leveling)
-                    Picker("Crossfade", selection: $crossfade) {
-                        Text("Off").tag(0.0)
-                        ForEach([3.0, 5.0, 8.0, 12.0], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
-                    }
-                    NavigationLink("Equalizer") { TVEqualizerView() }
-                }
-                Section {
-                    Button("Sign Out", role: .destructive) {
-                        player.stop()
-                        model.signOut()
-                    }
-                } footer: {
-                    Text("Epilogue for Apple TV streams from your Plex server. Your progress is shared with the iPhone app through Plex.")
-                }
-            }
-            .navigationTitle("Settings")
         }
     }
 }

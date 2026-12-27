@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+// MARK: - Files
+
+/// Shared code saves small files through this. The Apple TV only keeps preferences for good, so they go there.
+enum AppFiles {
+    static func load<T: Decodable>(_ type: T.Type, from name: String) -> T? {
+        UserDefaults.standard.data(forKey: "tv.file.\(name)").flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    static func save<T: Encodable>(_ value: T, to name: String) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: "tv.file.\(name)")
+    }
+}
+
 // MARK: - Home layout
 
 enum TVHomeSection: String, CaseIterable, Codable, Identifiable {
@@ -68,7 +81,10 @@ final class TVStats {
     static let shared = TVStats()
     private let key = "tv.stats.daily"
     private let historyKey = "tv.stats.history"
+    /// Audiobooks. (Until music got its own list, songs were counted here too.)
     private(set) var daily: [String: Double]
+    private(set) var musicDaily: [String: Double]
+    private let musicKey = "tv.stats.music"
     private(set) var sessions: [String: [Session]]
 
     /// One stretch of listening to one book (stretches less than 10 minutes apart are joined).
@@ -88,6 +104,7 @@ final class TVStats {
 
     init() {
         daily = (UserDefaults.standard.dictionary(forKey: "tv.stats.daily") as? [String: Double]) ?? [:]
+        musicDaily = (UserDefaults.standard.dictionary(forKey: "tv.stats.music") as? [String: Double]) ?? [:]
         sessions = UserDefaults.standard.data(forKey: "tv.stats.history")
             .flatMap { try? JSONDecoder().decode([String: [Session]].self, from: $0) } ?? [:]
     }
@@ -110,9 +127,13 @@ final class TVStats {
         guard pendingSeconds > 0 else { return }
         let seconds = pendingSeconds
         pendingSeconds = 0
+        guard let book = pendingBook else {
+            musicDaily[Self.dayKey(Date()), default: 0] += seconds
+            UserDefaults.standard.set(musicDaily, forKey: musicKey)
+            return
+        }
         daily[Self.dayKey(Date()), default: 0] += seconds
         UserDefaults.standard.set(daily, forKey: key)
-        guard let book = pendingBook else { return }
         var list = sessions[book] ?? []
         if var last = list.last, Date().timeIntervalSince(last.end) < 600 {
             last.end = Date()
@@ -140,6 +161,24 @@ final class TVStats {
     }
 
     var today: Double { daily[Self.dayKey(Date())] ?? 0 }
+
+    /// The last `count` days, oldest first.
+    func days(_ count: Int, music: Bool) -> [(date: Date, seconds: Double)] {
+        let totals = music ? musicDaily : daily
+        return (0..<count).reversed().compactMap { offset in
+            Calendar.current.date(byAdding: .day, value: -offset, to: Date()).map { (date: $0, seconds: totals[Self.dayKey($0)] ?? 0) }
+        }
+    }
+
+    /// Listening per month of a year (12 values).
+    func monthly(_ year: Int, music: Bool) -> [Double] {
+        var months = [Double](repeating: 0, count: 12)
+        for (day, seconds) in music ? musicDaily : daily {
+            let parts = day.split(separator: "-").compactMap { Int($0) }
+            if parts.count == 3, parts[0] == year, (1...12).contains(parts[1]) { months[parts[1] - 1] += seconds }
+        }
+        return months
+    }
 
     var thisWeek: Double {
         (0..<7).reduce(0) { total, offset in
