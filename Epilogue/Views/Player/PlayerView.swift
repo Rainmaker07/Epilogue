@@ -91,13 +91,14 @@ struct PlayerView: View {
 
     var body: some View {
         ZStack {
-            ArtworkBackdrop(url: model.imageURL(player.book?.thumb, size: 300), dim: 0.5)
             if let book = player.book {
                 content(book)
             } else {
                 opening
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coverColored(model.imageURL(player.book?.thumb, size: 300))
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
         .onChange(of: player.book == nil) { _, isEmpty in
@@ -214,6 +215,7 @@ struct PlayerTitles: View {
 /// "Back to 3:12:40": undoes a jump. Shows up after one and goes away by itself.
 struct JumpBackPill: View {
     @Environment(PlayerEngine.self) private var player
+    @Environment(\.coverAccent) private var accent
 
     var body: some View {
         ZStack {
@@ -221,7 +223,7 @@ struct JumpBackPill: View {
                 Button { player.undoJump() } label: {
                     Label("Back to \(TimeFormat.clock(origin))", systemImage: "arrow.uturn.backward")
                         .font(.ui(.subheadline, .semibold).monospacedDigit())
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(accent)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                         .contentShape(Capsule())
@@ -479,6 +481,7 @@ struct SpeedSheet: View {
 /// redraw only this part and not the whole player (cover, menus and glass buttons).
 struct PlayerScrubber: View {
     @Environment(PlayerEngine.self) private var player
+    @Environment(\.coverAccent) private var accent
     @State private var scrubFraction: Double?
 
     private var chapterStart: TimeInterval { player.currentChapter?.start ?? 0 }
@@ -492,7 +495,7 @@ struct PlayerScrubber: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
-                    Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
+                    Capsule().fill(accent).frame(width: max(0, proxy.size.width * fraction))
                 }
                 .frame(height: scrubFraction == nil ? 6 : 12)
                 .frame(maxHeight: .infinity)

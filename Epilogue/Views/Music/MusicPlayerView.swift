@@ -49,11 +49,12 @@ struct MusicPlayerView: View {
 
     var body: some View {
         ZStack {
-            ArtworkBackdrop(url: model.imageURL(music.current?.thumb, size: 300), dim: 0.5)
             if let track = music.current {
                 content(track)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coverColored(model.imageURL(music.current?.thumb, size: 300))
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
         .onChange(of: music.current == nil) { _, empty in if empty { dismiss() } }
@@ -126,7 +127,8 @@ struct MusicPlayerView: View {
         HStack {
             Button { music.toggleShuffle() } label: {
                 Image(systemName: "shuffle").font(.ui(.title3))
-                    .foregroundStyle(music.shuffle ? Color.accentColor : .white.opacity(0.7))
+                    .foregroundStyle(.white.opacity(music.shuffle ? 1 : 0.6))
+                    .overlay(alignment: .bottom) { onDot(music.shuffle) }
             }
             .accessibilityLabel("Shuffle")
             .accessibilityValue(music.shuffle ? "On" : "Off")
@@ -155,13 +157,18 @@ struct MusicPlayerView: View {
             Spacer()
             Button { music.cycleRepeat() } label: {
                 Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat").font(.ui(.title3))
-                    .foregroundStyle(music.repeatMode == .off ? .white.opacity(0.7) : Color.accentColor)
+                    .foregroundStyle(.white.opacity(music.repeatMode == .off ? 0.6 : 1))
+                    .overlay(alignment: .bottom) { onDot(music.repeatMode != .off) }
             }
             .accessibilityLabel("Repeat")
             .accessibilityValue(music.repeatMode == .off ? "Off" : music.repeatMode == .one ? "One song" : "All")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
+    }
+
+    private func onDot(_ on: Bool) -> some View {
+        Circle().fill(.white).frame(width: 5, height: 5).offset(y: 11).opacity(on ? 1 : 0)
     }
 
     private var bottomBar: some View {
@@ -192,6 +199,7 @@ struct MusicPlayerView: View {
 private struct MusicScrubber: View {
     let track: MusicTrack
     @Environment(MusicEngine.self) private var music
+    @Environment(\.coverAccent) private var accent
     @State private var scrub: Double?
 
     var body: some View {
@@ -202,7 +210,7 @@ private struct MusicScrubber: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
-                    Capsule().fill(.white).frame(width: max(0, proxy.size.width * fraction))
+                    Capsule().fill(accent).frame(width: max(0, proxy.size.width * fraction))
                 }
                 .frame(height: scrub == nil ? 6 : 12)
                 .frame(maxHeight: .infinity)

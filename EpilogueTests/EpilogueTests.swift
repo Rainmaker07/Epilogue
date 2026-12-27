@@ -159,3 +159,19 @@ final class ServerAddressTests: XCTestCase {
         XCTAssertNil(PlexServer.address(from: "ftp://nas.local"))
     }
 }
+
+final class CoverColorTests: XCTestCase {
+    private typealias Pixel = (r: Double, g: Double, b: Double)
+
+    func testMostOfTheCoverWins() {
+        let blue: Pixel = (0.35, 0.55, 0.85), red: Pixel = (0.8, 0.2, 0.15)
+        let found = CoverColor.pick([Pixel](repeating: blue, count: 70) + [Pixel](repeating: red, count: 30))
+        XCTAssertEqual(found.hue, 0.6, accuracy: 0.06)
+    }
+
+    func testWhiteTextStaysReadable() {
+        for pixel: Pixel in [(1, 1, 1), (1, 0.95, 0.2), (0.4, 0.9, 0.9), (0, 0, 0)] {
+            XCTAssertLessThanOrEqual(CoverColor.pick([Pixel](repeating: pixel, count: 16)).luminance, CoverColor.brightest)
+        }
+    }
+}

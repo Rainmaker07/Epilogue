@@ -132,7 +132,7 @@ struct PadPlayerPane: View {
             .padding(.top, 20)
             .frame(maxHeight: .infinity)
             .foregroundStyle(.white)
-            .background { ArtworkBackdrop(url: model.imageURL(book.thumb, size: 300), dim: 0.5).ignoresSafeArea() }
+            .coverColored(model.imageURL(book.thumb, size: 300))
             .environment(\.colorScheme, .dark)
             .clipped()
             .sheet(isPresented: $showChapters) { ChaptersAndBookmarksView(mode: .bookmarks) }
