@@ -80,6 +80,30 @@ struct PlexServer: Hashable, Codable, Sendable {
         try await PlexHTTP.send(request)
     }
 
+    /// Turns what someone typed ("192.168.1.20", "nas.local:32400", "https://plex.example.com") into a server address.
+    static func address(from text: String) -> URL? {
+        var string = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !string.isEmpty, !string.contains(" ") else { return nil }
+        let typedScheme = string.contains("://")
+        if !typedScheme { string = "http://" + string }
+        guard var parts = URLComponents(string: string), let host = parts.host, !host.isEmpty,
+              parts.scheme == "http" || parts.scheme == "https" else { return nil }
+        // A bare address means Plex's own port; a typed https address is usually a proxy on the standard one.
+        if parts.port == nil, parts.scheme == "http" { parts.port = 32400 }
+        parts.path = ""
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
+    /// Which server answers at an address. Asked without the token, so it isn't handed to a stranger.
+    static func identity(_ baseURL: URL, timeout: TimeInterval = 5) async -> String? {
+        struct Identity: Decodable { let machineIdentifier: String }
+        var request = PlexHTTP.request(baseURL.appendingPathComponent("identity"), timeout: timeout)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        return (try? await PlexHTTP.decode(PlexContainer<Identity>.self, request))?.mediaContainer.machineIdentifier
+    }
+
     static func isReachable(_ baseURL: URL, token: String, timeout: TimeInterval = 5) async -> Bool {
         var base = baseURL.absoluteString
         while base.hasSuffix("/") { base.removeLast() }

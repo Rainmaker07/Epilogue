@@ -69,12 +69,13 @@ struct HomeView: View {
 
 // MARK: - Mode switcher
 
-/// The "● Audiobooks" pill. Switches between audiobooks and music, and opens settings.
+/// The "● Audiobooks" pill. A tap switches between audiobooks and music, holding it shows the connection.
 struct ModePill: View {
     let mode: AppMode
-    var onSettings: (() -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showModes = false
+    @State private var connection: ConnectionSheet?
 
     /// Green only while the Plex server answers; grey while checking; red when it can't be reached.
     private var statusColor: Color {
@@ -96,16 +97,11 @@ struct ModePill: View {
     }
 
     var body: some View {
+        // The menu is the long press; a plain tap is its "primary action".
         Menu {
-            Button { model.setMode(.audiobooks) } label: {
-                Label("Audiobooks", systemImage: mode == .audiobooks ? "checkmark" : "books.vertical")
-            }
-            Button { model.setMode(.music) } label: {
-                Label("Music", systemImage: mode == .music ? "checkmark" : "music.note")
-            }
-            if let onSettings {
-                Divider()
-                Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
+            Section("\(model.server?.name ?? "No server") · \(statusText)") {
+                Button { connection = .check } label: { Label("Check Connection", systemImage: "waveform.path.ecg") }
+                Button { connection = .change } label: { Label("Change or Add Connection", systemImage: "server.rack") }
             }
         } label: {
             HStack(spacing: 8) {
@@ -113,9 +109,14 @@ struct ModePill: View {
                 Text(mode == .audiobooks ? "Audiobooks" : "Music").font(.ui(.subheadline, .semibold))
             }
             .padding(.horizontal, 4)
+        } primaryAction: {
+            showModes = true
         }
+        .popover(isPresented: $showModes) { modes.presentationCompactAdaptation(.popover) }
+        .sheet(item: $connection) { ConnectionSheetView(purpose: $0) }
         .accessibilityLabel("Switch mode")
         .accessibilityValue(statusText)
+        .accessibilityHint("Hold for connection options")
         .task(id: scenePhase) {
             // Not while the screen is off or another app is in front.
             while !Task.isCancelled, scenePhase == .active {
@@ -124,6 +125,34 @@ struct ModePill: View {
             }
         }
         .onChange(of: model.isOnline) { Task { await model.checkConnection() } }
+    }
+
+    private var modes: some View {
+        VStack(spacing: 0) {
+            modeRow(.audiobooks, "Audiobooks", "books.vertical")
+            Divider()
+            modeRow(.music, "Music", "music.note")
+        }
+        .frame(width: 220)
+    }
+
+    private func modeRow(_ value: AppMode, _ title: String, _ symbol: String) -> some View {
+        Button {
+            showModes = false
+            model.setMode(value)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 24)
+                Text(title).font(.ui(.body))
+                Spacer()
+                if mode == value { Image(systemName: "checkmark").font(.ui(.footnote, .semibold)) }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(mode == value ? .isSelected : [])
     }
 }
 

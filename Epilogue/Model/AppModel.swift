@@ -259,9 +259,49 @@ final class AppModel {
         await reconnectIfNeeded()
     }
 
+    // MARK: - Addresses added by hand
+
+    private func addressKey(_ server: PlexServer) -> String { "plex.addresses.\(server.machineIdentifier)" }
+
+    /// Addresses you added for the current server, tried whenever the one in use stops answering.
+    var savedAddresses: [URL] {
+        guard let server else { return [] }
+        return (defaults.stringArray(forKey: addressKey(server)) ?? []).compactMap { URL(string: $0) }
+    }
+
+    func removeAddress(_ url: URL) {
+        guard let server else { return }
+        defaults.set(savedAddresses.map(\.absoluteString).filter { $0 != url.absoluteString }, forKey: addressKey(server))
+    }
+
+    /// Connects to the current server at this address and remembers it. Returns what went wrong, or nil.
+    func useAddress(_ url: URL) async -> String? {
+        guard let current = server else { return "Choose a server first." }
+        guard let found = await PlexServer.identity(url, timeout: 8) else { return "Nothing answered at that address." }
+        guard found == current.machineIdentifier else { return "A different server answers there. Choose it in the list of servers instead." }
+        guard await PlexServer.isReachable(url, token: current.token, timeout: 8) else { return "The server there didn't accept your account." }
+        guard server?.machineIdentifier == current.machineIdentifier else { return nil }
+        if !savedAddresses.contains(url) {
+            defaults.set(savedAddresses.map(\.absoluteString) + [url.absoluteString], forKey: addressKey(current))
+        }
+        var updated = current
+        updated.baseURL = url
+        save(server: updated)
+        await checkConnection()
+        return nil
+    }
+
     private func findServer() async {
         guard let current = server, let accountToken else { return }
         if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return }
+        for url in savedAddresses where url != current.baseURL {
+            guard await PlexServer.identity(url, timeout: 2) == current.machineIdentifier,
+                  server?.machineIdentifier == current.machineIdentifier else { continue }
+            var updated = current
+            updated.baseURL = url
+            save(server: updated)
+            return
+        }
         guard let resources = try? await PlexTV.servers(token: accountToken),
               let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
               let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else { return }

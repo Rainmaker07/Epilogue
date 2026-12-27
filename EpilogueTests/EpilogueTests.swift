@@ -147,3 +147,15 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(book.chapter(at: 150), 1)
     }
 }
+
+/// Server addresses typed by hand.
+final class ServerAddressTests: XCTestCase {
+    func testTypedAddresses() {
+        XCTAssertEqual(PlexServer.address(from: " 192.168.1.20 ")?.absoluteString, "http://192.168.1.20:32400")
+        XCTAssertEqual(PlexServer.address(from: "nas.local:1234/web")?.absoluteString, "http://nas.local:1234")
+        XCTAssertEqual(PlexServer.address(from: "https://plex.example.com/")?.absoluteString, "https://plex.example.com")
+        XCTAssertNil(PlexServer.address(from: ""))
+        XCTAssertNil(PlexServer.address(from: "my server"))
+        XCTAssertNil(PlexServer.address(from: "ftp://nas.local"))
+    }
+}

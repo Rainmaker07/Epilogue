@@ -26,6 +26,7 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 - Book page: one line of facts instead of tiles.
 - Stats split into audiobooks and music, daily and yearly goals, yearly overview.
 - Reading list per server; settings sorted into short pages.
+- Connection screen: check it, switch server or library, add a server address by hand (tried again when the current one stops answering).
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.
