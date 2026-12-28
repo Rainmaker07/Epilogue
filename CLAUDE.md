@@ -14,7 +14,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 - If the user says "exclude <platform>" for a run, that platform is skipped even if it has a backlog.
 
 ### Platform-impossible (never backlog)
-Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI. Metadata *editing* on tvOS is deferred until the user decides how it should work.
+Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI, reading along (the transcript needs Apple's on-device Speech API, which tvOS doesn't have, and ebooks are imported through the Files app). Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
 - Player in the cover's own solid colour, with light shades of it for the progress bar (`CoverColor`).

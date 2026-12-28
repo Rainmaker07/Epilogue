@@ -180,3 +180,39 @@ final class CoverColorTests: XCTestCase {
         }
     }
 }
+
+/// Reading along: the audio has to be found again in the ebook.
+final class ReadAlongTests: XCTestCase {
+    private let page = "<html><head><title>x</title></head><body><h1>The Carpet-Bag</h1><p>I stuffed a shirt or two into my old carpet-bag, tucked it under my arm, and started for Cape Horn and the Pacific. Quitting the good city of old Manhatto, I duly arrived in New&nbsp;Bedford. It was a Saturday night in December.</p></body></html>"
+
+    private func book() -> EbookText {
+        var book = EbookText()
+        book.add(chapter: "The Carpet-Bag", paragraphs: EPUB.paragraphs(page))
+        return book
+    }
+
+    func testPagesBecomeSentences() {
+        let book = book()
+        XCTAssertEqual(book.sentences.count, 4)     // the heading and three sentences
+        XCTAssertEqual(book.sentences[3].text, "It was a Saturday night in December.")
+    }
+
+    func testHeardWordsAreFoundInTheBook() throws {
+        let book = book()
+        let heard = book.words.enumerated().map { index, word in
+            TimedWord(text: index == 12 ? "wrong" : word, start: 60.0 + Double(index), end: 60.5 + Double(index))
+        }
+        let timeline = AudioTextMap(anchors: TextMatcher(words: book.words).anchors(for: heard))
+        let word = try XCTUnwrap(timeline.word(at: 80))
+        XCTAssertLessThanOrEqual(abs(word - 20), 1)
+        let time = try XCTUnwrap(timeline.time(ofWord: 30))
+        XCTAssertEqual(time, 90, accuracy: 1.5)
+        XCTAssertNil(timeline.word(at: 4000))
+    }
+
+    func testUnpackingAZip() {
+        // "hello hello hello" packed the way zip files do it.
+        let packed: [UInt8] = [0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x57, 0xC8, 0x40, 0x90, 0x00]
+        XCTAssertEqual(Inflate.raw(packed, size: 17), Data("hello hello hello".utf8))
+    }
+}

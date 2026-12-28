@@ -103,6 +103,7 @@ struct BookDetailView: View {
         VStack(spacing: 22) {
             header(book)
             actions(book)
+            ReadAlongButtons(book: book)
             if let summary = book.summary.nonEmpty { about(summary) }
         }
     }

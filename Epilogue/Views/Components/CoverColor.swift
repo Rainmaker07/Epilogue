@@ -138,6 +138,8 @@ struct CoverColor: Equatable {
 extension EnvironmentValues {
     /// The light shade that goes with a player's background.
     @Entry var coverAccent: Color = .accentColor
+    /// The player's background colour itself.
+    @Entry var coverBase: Color = CoverColor.neutral.color
 }
 
 private struct CoverColored: ViewModifier {
@@ -154,6 +156,7 @@ private struct CoverColored: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.coverAccent, color.accent)
+            .environment(\.coverBase, color.color)
             .background {
                 color.color
                     // A little deeper towards the bottom, where the controls are.

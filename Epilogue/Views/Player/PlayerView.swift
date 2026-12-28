@@ -88,11 +88,22 @@ struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showChapters = false
     @State private var showEditor = false
+    @State private var showReaderOptions = false
+    /// The Read side of the Listen / Read switch.
+    @State private var reading: Bool
+    @AppStorage(ReaderTab.key) private var readerTab = ReaderTab.book
+    @AppStorage("read.theme") private var theme = ReaderTheme.paper
+
+    init(startReading: Bool = false) {
+        _reading = State(initialValue: startReading)
+    }
+
+    private var showsPage: Bool { reading && readerTab == .book && ReadAlong.shared.ebook != nil }
 
     var body: some View {
         ZStack {
             if let book = player.book {
-                content(book)
+                if reading { readContent(book) } else { content(book) }
             } else {
                 opening
             }
@@ -105,6 +116,23 @@ struct PlayerView: View {
             if isEmpty { dismiss() }
         }
         .sheet(isPresented: $showChapters) { ChaptersAndBookmarksView() }
+        .sheet(isPresented: $showReaderOptions) { ReaderOptionsView() }
+    }
+
+    private func readContent(_ book: Book) -> some View {
+        VStack(spacing: 0) {
+            topBar(book)
+                .padding(.horizontal, 22)
+                .foregroundStyle(showsPage ? theme.text : .white)
+            ReaderView(book: book)
+        }
+        .background { pageBackground }
+        .environment(\.colorScheme, showsPage && theme.isLight ? .light : .dark)
+    }
+
+    /// The ebook brings its own page colour; otherwise the cover's colour shows through.
+    @ViewBuilder private var pageBackground: some View {
+        if showsPage { PageColor(theme: theme) }
     }
 
     /// While a book is being opened, so there is always a way out.
@@ -167,11 +195,47 @@ struct PlayerView: View {
         HStack {
             closeButton
             Spacer()
-            VStack(spacing: 2) {
-                Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
-                Text(model.libraryTitle ?? "Library").font(.ui(.caption, .semibold)).lineLimit(1)
-            }
+            listenOrRead
             Spacer()
+            if reading {
+                Button { showReaderOptions = true } label: {
+                    Text("Aa").font(.ui(.headline)).frame(width: 40, height: 40)
+                        .glassEffect(.regular.interactive(), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Reading options")
+            } else {
+                moreMenu(book)
+            }
+        }
+        .padding(.top, 8)
+        .sheet(isPresented: $showEditor) { BookEditorLoader(book: book) }
+    }
+
+    private var listenOrRead: some View {
+        HStack(spacing: 0) {
+            side("Listen", symbol: "headphones", isOn: !reading) { reading = false }
+            side("Read", symbol: "book", isOn: reading) { reading = true }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.12), in: Capsule())
+    }
+
+    private func side(_ name: String, symbol: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(name, systemImage: symbol)
+                .font(.ui(.subheadline, .semibold))
+                .foregroundStyle(isOn ? Color(.systemBackground) : Color.primary)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .background(isOn ? Color.primary : Color.clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func moreMenu(_ book: Book) -> some View {
             Menu {
                 Button { showEditor = true } label: { Label("Edit Book", systemImage: "pencil") }
                 Button { Task { await model.setFinished(book, finished: true) } } label: {
@@ -184,9 +248,16 @@ struct PlayerView: View {
                     .glassEffect(.regular.interactive(), in: Circle())
             }
             .accessibilityLabel("More")
-        }
-        .padding(.top, 8)
-        .sheet(isPresented: $showEditor) { BookEditorLoader(book: book) }
+    }
+}
+
+/// The page colour behind the whole player while an ebook is shown.
+private struct PageColor: View {
+    let theme: ReaderTheme
+    @Environment(\.coverBase) private var cover
+
+    var body: some View {
+        theme.background(cover: cover).ignoresSafeArea()
     }
 }
 
@@ -306,7 +377,7 @@ struct PlayerButtons: View {
                     .accessibilityLabel("Speed")
                     .accessibilityValue(TimeFormat.speed(player.rate))
                 }
-                labelled("Timer") { sleepMenu }
+                labelled("Timer") { SleepTimerButton() }
                 labelled("AirPlay") {
                     AirPlayButton()
                         .frame(maxWidth: .infinity)
@@ -348,43 +419,7 @@ struct PlayerButtons: View {
     }
 
     private func capsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: Capsule())
-    }
-
-    private var sleepMenu: some View {
-        Menu {
-            if player.sleepMode != nil {
-                Button(role: .destructive) { player.setSleepTimer(nil) } label: { Label("Turn Off Timer", systemImage: "moon.zzz") }
-                Button { player.addSleepTime(minutes: 15) } label: {
-                    Label(player.sleepDeadline == nil ? "One More Chapter" : "15 More Minutes", systemImage: "plus")
-                }
-                Divider()
-            }
-            Button { player.setSleepTimer(.endOfChapter) } label: { Label("End of Chapter", systemImage: "text.badge.checkmark") }
-            ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { minutes in
-                Button("\(minutes) minutes") { player.setSleepTimer(.minutes(minutes)) }
-            }
-        } label: {
-            capsule {
-                if let remaining = player.sleepRemaining {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(TimeFormat.clock(player.sleepRemaining ?? remaining))
-                            .font(.ui(.caption, .semibold).monospacedDigit())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                } else {
-                    Image(systemName: player.sleepMode == nil ? "moon" : "moon.fill")
-                }
-            }
-        }
-        .accessibilityLabel("Sleep timer")
-        .accessibilityValue(player.sleepMode == nil ? "Off" : "On")
+        content().playerCapsule()
     }
 
     private func addBookmark() {
@@ -398,6 +433,54 @@ struct PlayerButtons: View {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             showsSaved = false
+        }
+    }
+}
+
+extension View {
+    /// The glass capsule of the buttons under the player.
+    func playerCapsule() -> some View {
+        padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Capsule())
+            .glassEffect(.regular.interactive(), in: Capsule())
+    }
+}
+
+struct SleepTimerButton: View {
+    @Environment(PlayerEngine.self) private var player
+
+    var body: some View {
+        Menu {
+            if player.sleepMode != nil {
+                Button(role: .destructive) { player.setSleepTimer(nil) } label: { Label("Turn Off Timer", systemImage: "moon.zzz") }
+                Button { player.addSleepTime(minutes: 15) } label: {
+                    Label(player.sleepDeadline == nil ? "One More Chapter" : "15 More Minutes", systemImage: "plus")
+                }
+                Divider()
+            }
+            Button { player.setSleepTimer(.endOfChapter) } label: { Label("End of Chapter", systemImage: "text.badge.checkmark") }
+            ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { minutes in
+                Button("\(minutes) minutes") { player.setSleepTimer(.minutes(minutes)) }
+            }
+        } label: {
+            label.playerCapsule()
+        }
+        .accessibilityLabel("Sleep timer")
+        .accessibilityValue(player.sleepMode == nil ? "Off" : "On")
+    }
+
+    @ViewBuilder private var label: some View {
+        if let remaining = player.sleepRemaining {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(TimeFormat.clock(player.sleepRemaining ?? remaining))
+                    .font(.ui(.caption, .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        } else {
+            Image(systemName: player.sleepMode == nil ? "moon" : "moon.fill")
         }
     }
 }

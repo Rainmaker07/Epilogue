@@ -73,6 +73,7 @@ targets:
         UIBackgroundModes: [audio]
         UIApplicationSupportsIndirectInputEvents: true
         NSSupportsLiveActivities: true
+        NSSpeechRecognitionUsageDescription: Epilogue writes down what is said in your audiobooks, on this device, so you can read along.
         CFBundleURLTypes:
           - CFBundleURLName: app.epilogue.url
             CFBundleURLSchemes: [epilogue]
