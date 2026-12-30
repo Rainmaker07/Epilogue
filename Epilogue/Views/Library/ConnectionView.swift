@@ -42,6 +42,9 @@ struct ConnectionSettingsView: View {
             Section {
                 LabeledContent("Server", value: model.server?.name ?? "—")
                 LabeledContent("Address", value: model.server?.baseURL.absoluteString ?? "—")
+                if let server = model.server {
+                    LabeledContent("Route", value: PlexRelay.isRelay(server.baseURL) ? "Plex Relay (slow)" : "Direct")
+                }
                 Button(action: test) {
                     HStack {
                         Text("Test Connection")
@@ -53,7 +56,11 @@ struct ConnectionSettingsView: View {
                     Text(testResult).font(.ui(.footnote)).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             } footer: {
-                Text("Checks that this device can reach your server and start an audio stream.")
+                if PlexRelay.isRelay(model.server?.baseURL) {
+                    Text("\(PlexRelay.notice) Turn on Remote Access in Plex, or add your server's VPN address below.")
+                } else {
+                    Text("Checks that this device can reach your server and start an audio stream.")
+                }
             }
 
             Section {

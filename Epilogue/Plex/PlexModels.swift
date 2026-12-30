@@ -309,6 +309,30 @@ struct PlexConnection: Decodable, Hashable {
     var priority: Int { relay ? 2 : (local ? 0 : 1) }
 }
 
+/// Which addresses are Plex's relay: the slow way round, used when a server can't be reached directly.
+enum PlexRelay {
+    private static let key = "plex.relayAddresses"
+    static let notice = "You're connected through Plex Relay, which is slow (about 1 Mbps without Plex Pass), because your server can't be reached directly."
+
+    private static func address(_ url: URL) -> String { "\(url.host ?? ""):\(url.port ?? 0)" }
+
+    /// Notes the relay addresses in Plex's list of servers.
+    static func remember(_ connections: [PlexConnection], defaults: UserDefaults = .standard) {
+        var known = defaults.stringArray(forKey: key) ?? []
+        for connection in connections where connection.relay {
+            guard let url = URL(string: connection.uri), !known.contains(address(url)) else { continue }
+            known.append(address(url))
+        }
+        // Relay addresses change over time; the recent ones are enough.
+        defaults.set(Array(known.suffix(40)), forKey: key)
+    }
+
+    static func isRelay(_ url: URL?, defaults: UserDefaults = .standard) -> Bool {
+        guard let url else { return false }
+        return defaults.stringArray(forKey: key)?.contains(address(url)) ?? false
+    }
+}
+
 struct PlexResource: Decodable, Identifiable, Hashable {
     let name: String
     let product: String?

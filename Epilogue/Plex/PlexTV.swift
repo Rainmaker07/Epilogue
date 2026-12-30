@@ -31,6 +31,7 @@ enum PlexTV {
     static func servers(token: String) async throws -> [PlexResource] {
         let url = URL(string: "https://clients.plex.tv/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1")!
         let resources = try await PlexHTTP.decode([PlexResource].self, PlexHTTP.request(url, token: token))
+        PlexRelay.remember(resources.flatMap(\.connections))
         return resources.filter(\.isServer)
     }
 

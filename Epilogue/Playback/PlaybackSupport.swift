@@ -65,7 +65,8 @@ enum StreamWatchdog {
         let reason = player.reasonForWaitingToPlay?.rawValue ?? "none"
         let check = await PlexHTTP.probe(url)
         guard !Task.isCancelled, isWanted(), player.timeControlStatus != .playing else { return nil }
-        return "Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason)."
+        let relay = PlexRelay.isRelay(url) ? PlexRelay.notice + "\n\n" : ""
+        return relay + "Still not playing after 15 seconds. Server check: \(check). Player status: \(item.status.rawValue), waiting reason: \(reason)."
     }
 }
 

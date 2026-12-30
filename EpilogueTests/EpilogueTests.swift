@@ -275,3 +275,15 @@ final class EqualizerTests: XCTestCase {
         XCTAssertEqual(eq.gains, album)
     }
 }
+
+final class RelayTests: XCTestCase {
+    func testOnlyAddressesPlexMarksAsRelayCount() throws {
+        let name = "relay-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let json = #"[{"uri":"https://1-2-3-4.abc.plex.direct:8443","relay":true},{"uri":"https://5-6-7-8.abc.plex.direct:32400","relay":false}]"#
+        PlexRelay.remember(try JSONDecoder().decode([PlexConnection].self, from: Data(json.utf8)), defaults: defaults)
+        XCTAssertTrue(PlexRelay.isRelay(URL(string: "https://1-2-3-4.abc.plex.direct:8443/library/parts/1"), defaults: defaults))
+        XCTAssertFalse(PlexRelay.isRelay(URL(string: "https://5-6-7-8.abc.plex.direct:32400"), defaults: defaults))
+    }
+}

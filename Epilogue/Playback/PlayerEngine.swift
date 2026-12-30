@@ -312,7 +312,8 @@ final class PlayerEngine {
         }
         let host = PlexStreamLoader.realURL(of: item.asset)?.host ?? "unknown host"
         parts.append("from \(host)")
-        return parts.joined(separator: " · ")
+        let text = parts.joined(separator: " · ")
+        return PlexRelay.isRelay(PlexStreamLoader.realURL(of: item.asset)) ? "\(PlexRelay.notice)\n\n\(text)" : text
     }
 
     private func itemFailed(_ item: AVPlayerItem, index: Int) {

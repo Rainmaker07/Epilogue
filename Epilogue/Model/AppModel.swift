@@ -110,6 +110,12 @@ final class AppModel {
         // Music can be a much bigger library: it loads alongside instead of holding up the audiobooks.
         Task { await music.loadCached() }
         if isOnline { await reconnectIfNeeded() }
+        // Learns which addresses are Plex's relay, and leaves it if there's a direct way by now.
+        Task {
+            guard isOnline, (try? await PlexTV.servers(token: accountToken)) != nil,
+                  PlexRelay.isRelay(server?.baseURL) else { return }
+            await reconnectIfNeeded()
+        }
         Task { await downloads.resume() }
         if phase == .ready { await refresh() } else { await loadSections() }
     }
@@ -293,7 +299,9 @@ final class AppModel {
 
     private func findServer() async {
         guard let current = server, let accountToken else { return }
-        if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return }
+        // The relay answers from anywhere, so it counts only when nothing direct does: look again each time.
+        if !PlexRelay.isRelay(current.baseURL),
+           await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return }
         for url in savedAddresses where url != current.baseURL {
             guard await PlexServer.identity(url, timeout: 2) == current.machineIdentifier,
                   server?.machineIdentifier == current.machineIdentifier else { continue }
