@@ -80,7 +80,6 @@ targets:
         NSLocalNetworkUsageDescription: Epilogue connects to your Plex server on your local network to stream your audiobooks.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-          NSAllowsLocalNetworking: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -153,7 +152,6 @@ targets:
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-          NSAllowsLocalNetworking: true
         WKCompanionAppBundleIdentifier: $(EPILOGUE_BUNDLE_ID)
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

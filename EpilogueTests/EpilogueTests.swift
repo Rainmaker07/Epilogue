@@ -287,3 +287,12 @@ final class RelayTests: XCTestCase {
         XCTAssertFalse(PlexRelay.isRelay(URL(string: "https://5-6-7-8.abc.plex.direct:32400"), defaults: defaults))
     }
 }
+
+final class NetworkSettingsTests: XCTestCase {
+    /// With "local networking" set, iOS ignores "arbitrary loads" and blocks http to a VPN address such as Tailscale's.
+    func testPlainHTTPIsAllowedEverywhere() throws {
+        let security = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])
+        XCTAssertEqual(security["NSAllowsArbitraryLoads"] as? Bool, true)
+        XCTAssertNil(security["NSAllowsLocalNetworking"])
+    }
+}
