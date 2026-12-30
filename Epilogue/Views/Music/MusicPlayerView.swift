@@ -324,7 +324,7 @@ struct LyricsView: View {
                     ContentUnavailableView(
                         "No lyrics",
                         systemImage: "quote.bubble",
-                        description: Text("Lyrics show up when the song's file has them embedded.")
+                        description: Text("Lyrics show up when the song has them. Missing ones can be looked up online: turn it on in Settings › Playback.")
                     )
                 }
             }

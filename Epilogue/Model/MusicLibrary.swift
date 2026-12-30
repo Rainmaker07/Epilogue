@@ -382,6 +382,30 @@ final class MusicLibrary {
         }
     }
 
+    func renamePlaylist(_ id: String, title: String) async {
+        guard let server else { return }
+        do {
+            try await server.renamePlaylist(id, title: title)
+            await loadPlaylists()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// False when Plex didn't take the new order.
+    func move(itemID: String, after: String?, inPlaylist id: String) async -> Bool {
+        guard let server else { return false }
+        do {
+            try await server.movePlaylistItem(id, itemID: itemID, after: after)
+            // The saved copy for offline use gets the new order too.
+            _ = try? await server.cachedPlaylistItems(id)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func deletePlaylist(_ id: String) async {
         guard let server else { return }
         do {

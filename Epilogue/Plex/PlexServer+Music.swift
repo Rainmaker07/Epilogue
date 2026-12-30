@@ -47,6 +47,15 @@ extension PlexServer {
         try await send("DELETE", "/playlists/\(id)")
     }
 
+    func renamePlaylist(_ id: String, title: String) async throws {
+        try await send("PUT", "/playlists/\(id)", [("title", title)])
+    }
+
+    /// Puts a playlist's entry behind another one, or at the top.
+    func movePlaylistItem(_ id: String, itemID: String, after: String?) async throws {
+        try await send("PUT", "/playlists/\(id)/items/\(itemID)/move", after.map { [("after", $0)] } ?? [])
+    }
+
     // MARK: Lyrics
 
     func lyricsText(streamKey: String) async throws -> String? {

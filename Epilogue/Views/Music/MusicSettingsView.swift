@@ -58,6 +58,7 @@ struct MusicPlaybackSettingsView: View {
     @Environment(MusicEngine.self) private var music
     @AppStorage("music.crossfade") private var crossfade: Double = 0
     @AppStorage("music.leveling") private var leveling = true
+    @AppStorage(LRCLIB.settingKey) private var findLyrics = false
 
     var body: some View {
         Form {
@@ -81,10 +82,18 @@ struct MusicPlaybackSettingsView: View {
             } footer: {
                 Text("Volume leveling evens out loudness using Plex's loudness analysis, so quiet and loud albums sound alike. Music always streams the original file, with no conversion.")
             }
+            Section {
+                Toggle("Find missing lyrics online", isOn: $findLyrics)
+            } header: {
+                Text("Lyrics")
+            } footer: {
+                Text("For songs without lyrics, Epilogue asks lrclib.net, a free community collection. It's sent the song's title, artist, album and length. What it finds is kept on this device.")
+            }
         }
         .navigationTitle("Playback")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: crossfade) { music.settingsChanged() }
+        .onChange(of: findLyrics) { music.lyricsSettingChanged() }
     }
 }
 

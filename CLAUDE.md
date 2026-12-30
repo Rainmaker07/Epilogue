@@ -18,6 +18,8 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
 - Player in the cover's own solid colour, with light shades of it for the progress bar (`CoverColor`).
+- Missing lyrics looked up on lrclib.net (`LRCLIB`), behind a setting that is off by default.
+- Renaming playlists and reordering their songs.
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 None.

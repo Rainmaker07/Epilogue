@@ -606,6 +606,11 @@ final class MusicEngine {
         }
     }
 
+    /// Looking lyrics up online was switched on or off.
+    func lyricsSettingChanged() {
+        if let current { loadLyrics(for: current) }
+    }
+
     private func loadLyrics(for track: MusicTrack) {
         lyrics = nil
         let id = track.id
@@ -620,6 +625,11 @@ final class MusicEngine {
                 if let key, let text = try? await server.lyricsText(streamKey: key) { parsed = Lyrics.parse(text) }
             }
             if parsed == nil, let item, let text = try? await item.asset.load(.lyrics) {
+                parsed = Lyrics.parse(text)
+            }
+            if parsed == nil, LRCLIB.isEnabled, self.current?.id == id,
+               let text = await LRCLIB.text(name: self.model.key(id), title: track.title, artist: track.artist,
+                                            album: track.album, duration: track.duration) {
                 parsed = Lyrics.parse(text)
             }
             guard self.current?.id == id else { return }

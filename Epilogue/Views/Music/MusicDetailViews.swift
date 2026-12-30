@@ -5,6 +5,11 @@ private func sortedTracks(_ items: [PlexMetadata]) -> [PlexMetadata] {
         .sorted { ($0.parentIndex ?? 1, $0.index ?? 0) < ($1.parentIndex ?? 1, $1.index ?? 0) }
 }
 
+private extension MusicTrack {
+    /// A playlist can hold a song twice; each entry has its own ID.
+    var rowID: String { playlistItemID ?? id }
+}
+
 struct AlbumDetailView: View {
     let albumID: String
     @Environment(AppModel.self) private var model
@@ -177,6 +182,11 @@ struct PlaylistDetailView: View {
     @State private var items: [PlexMetadata] = []
     @State private var loaded = false
     @State private var confirmDelete = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var editMode = EditMode.inactive
+    /// The last move on its way to Plex, so they arrive one after the other.
+    @State private var moving: Task<Void, Never>?
 
     var body: some View {
         if let playlist = model.music.playlist(playlistID) {
@@ -213,7 +223,7 @@ struct PlaylistDetailView: View {
                     .listRowBackground(Color.clear)
                 }
                 Section {
-                    ForEach(Array(tracks.enumerated()), id: \.offset) { offset, track in
+                    ForEach(Array(tracks.enumerated()), id: \.element.rowID) { offset, track in
                         Button {
                             music.play(tracks, startAt: offset)
                         } label: {
@@ -231,18 +241,37 @@ struct PlaylistDetailView: View {
                             }
                         }
                     }
+                    .onMove(perform: playlist.smart == true ? nil : { (from: IndexSet, to: Int) in move(from: from, to: to) })
                 }
             }
             .listStyle(.plain)
+            .environment(\.editMode, $editMode)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if playlist.smart != true {
+                if editMode == .active {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { withAnimation { editMode = .inactive } }
+                    }
+                } else if playlist.smart != true {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
+                            Button {
+                                newName = playlist.title
+                                renaming = true
+                            } label: { Label("Rename", systemImage: "pencil") }
+                            Button {
+                                withAnimation { editMode = .active }
+                            } label: { Label("Reorder Songs", systemImage: "arrow.up.arrow.down") }
+                                .disabled(items.count < 2)
                             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete Playlist", systemImage: "trash") }
                         } label: { Image(systemName: "ellipsis") }
                     }
                 }
+            }
+            .alert("Rename Playlist", isPresented: $renaming) {
+                TextField("Name", text: $newName)
+                Button("Save") { rename(from: playlist.title) }
+                Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog("Delete this playlist?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
@@ -258,6 +287,36 @@ struct PlaylistDetailView: View {
             .overlay { if !loaded { ProgressView() } }
         } else {
             ContentUnavailableView("Playlist not found", systemImage: "music.note.list")
+        }
+    }
+
+    private func rename(from old: String) {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name != old else { return }
+        Task {
+            await model.music.renamePlaylist(playlistID, title: name)
+            // Only when Plex took it.
+            if model.music.playlist(playlistID)?.title == name {
+                model.downloads.rename(model.music.playlistKey(playlistID), title: name)
+            }
+        }
+    }
+
+    /// Shows the new order straight away, then tells Plex.
+    private func move(from: IndexSet, to: Int) {
+        guard let source = from.first else { return }
+        var moved = items
+        moved.move(fromOffsets: from, toOffset: to)
+        let target = to > source ? to - 1 : to
+        guard target != source, let itemID = moved[target].playlistItemID else { return }
+        let after = target > 0 ? moved[target - 1].playlistItemID : nil
+        items = moved
+        let previous = moving
+        moving = Task {
+            await previous?.value
+            // Back to what Plex has if it refused.
+            let taken = await model.music.move(itemID: itemID, after: after, inPlaylist: playlistID)
+            if !taken { await load() }
         }
     }
 

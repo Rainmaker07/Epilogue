@@ -216,3 +216,21 @@ final class ReadAlongTests: XCTestCase {
         XCTAssertEqual(Inflate.raw(packed, size: 17), Data("hello hello hello".utf8))
     }
 }
+
+/// Looking lyrics up online: only the same recording may be taken.
+final class LyricsLookupTests: XCTestCase {
+    private func record(_ duration: Double, synced: String? = nil, plain: String? = nil) -> LRCLIB.Record {
+        LRCLIB.Record(duration: duration, instrumental: false, plainLyrics: plain, syncedLyrics: synced)
+    }
+
+    func testOnlyTheSameLengthIsTakenAndTimedLyricsComeFirst() {
+        let records = [record(250, synced: "[00:01.00] other"), record(200, plain: "plain"), record(201, synced: "[00:01.00] timed")]
+        XCTAssertEqual(LRCLIB.best(of: records, duration: 200)?.text, "[00:01.00] timed")
+        XCTAssertNil(LRCLIB.best(of: records, duration: 120))
+    }
+
+    func testTitlesArriveAsWritten() {
+        let url = LRCLIB.address("search", [("track_name", "Me + You & I")])
+        XCTAssertEqual(url?.absoluteString, "https://lrclib.net/api/search?track_name=Me%20%2B%20You%20%26%20I")
+    }
+}

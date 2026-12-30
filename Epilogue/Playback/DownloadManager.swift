@@ -114,6 +114,12 @@ final class DownloadManager {
 
     func title(for key: String) -> String { entries[key]?.title ?? jobs[key]?.title ?? "Download" }
 
+    /// What it's called in the downloads list, after a playlist was renamed.
+    func rename(_ key: String, title: String) {
+        if jobs[key] != nil { jobs[key]?.title = title; saveJobs() }
+        if entries[key] != nil { entries[key]?.title = title; persist() }
+    }
+
     func state(for key: String) -> State {
         if let progress = active[key] { return .downloading(progress) }
         if let failure = failures[key] { return .failed(failure) }
