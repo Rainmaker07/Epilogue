@@ -165,7 +165,11 @@ final class EQMeter: @unchecked Sendable {
 
     /// The energy per band once enough has been heard.
     var result: [Double]? {
-        state.withLock { $0.needed > 0 && $0.frames >= $0.needed ? $0.energy.map { $0 / $0.frames } : nil }
+        state.withLock { heard -> [Double]? in
+            guard heard.needed > 0, heard.frames >= heard.needed else { return nil }
+            let frames = heard.frames
+            return heard.energy.map { $0 / frames }
+        }
     }
 
     func add(_ energy: [Double], frames: Int, sampleRate: Double) {
