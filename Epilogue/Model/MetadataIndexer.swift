@@ -64,7 +64,7 @@ final class MetadataIndexer {
                     let local = model.downloads.localURL(bookKey: key, trackID: track.ratingKey)
                     let url = local ?? server.streamURL(partKey: part.key)
                     let mime = PlayerEngine.mimeType(container: part.container, file: part.file)
-                    if let names = await Self.embeddedNarrators(url: url, mimeType: mime) {
+                    if let names = await NarratorTag.read(url: url, mimeType: mime) {
                         self?.store(names, for: key)  // "no narrator in this file" is remembered too, so it isn't read again
                     } else {
                         self?.unreadable.insert(key)
@@ -106,27 +106,5 @@ final class MetadataIndexer {
         unreadable = []
         AppFiles.save(embeddedNarrators, to: "embedded-narrators.json")
         onNarratorsChanged?()
-    }
-
-    /// Reads the composer tag (where audiobooks keep the narrator) from an M4B or MP3. Nil when the file couldn't be opened.
-    nonisolated static func embeddedNarrators(url: URL, mimeType: String?) async -> [String]? {
-        let asset = PlexStreamLoader.makeAsset(url: url, mime: mimeType)
-        guard let formats = try? await asset.load(.availableMetadataFormats) else { return nil }
-        for format in formats {
-            guard let items = try? await asset.loadMetadata(for: format) else { continue }
-            for item in items {
-                let identifier = item.identifier?.rawValue.lowercased() ?? ""
-                guard identifier.hasSuffix("©wrt") || identifier.hasSuffix("/tcom") || identifier.contains("composer"),
-                      let value = try? await item.load(.stringValue) else { continue }
-                let names = value
-                    .replacingOccurrences(of: " & ", with: ";")
-                    .replacingOccurrences(of: " and ", with: ";")
-                    .split(separator: ";")
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                if !names.isEmpty { return names }
-            }
-        }
-        return []
     }
 }

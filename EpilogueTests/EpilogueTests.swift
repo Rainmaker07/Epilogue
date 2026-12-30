@@ -234,3 +234,44 @@ final class LyricsLookupTests: XCTestCase {
         XCTAssertEqual(url?.absoluteString, "https://lrclib.net/api/search?track_name=Me%20%2B%20You%20%26%20I")
     }
 }
+
+final class EqualizerTests: XCTestCase {
+    func testGenresSuggestAPreset() {
+        XCTAssertEqual(EQSuggestion.preset(forGenres: ["Pop Rock"]), "Rock")
+        XCTAssertEqual(EQSuggestion.preset(forGenres: ["Hip-Hop/Rap"]), "Bass Boost")
+        XCTAssertEqual(EQSuggestion.preset(forGenres: ["Something Else", "Classical"]), "Classical")
+        XCTAssertNil(EQSuggestion.preset(forGenres: ["Something Else"]))
+    }
+
+    func testABalancedSoundNeedsNothingAndABoomyOneLessBass() {
+        let typical: [Double] = [-1, 4, 4, 3, 2, 0, -2, -4, -7, -13]
+        let balanced = typical.map { pow(10, $0 / 10) }
+        XCTAssertEqual(EQSuggestion.gains(fromEnergy: balanced), [Float](repeating: 0, count: 10))
+        var boomy = balanced
+        boomy[1] *= 10
+        XCTAssertLessThan(EQSuggestion.gains(fromEnergy: boomy)?[1] ?? 0, -2)
+        XCTAssertNil(EQSuggestion.gains(fromEnergy: [Double](repeating: 0, count: 10)))
+    }
+
+    @MainActor func testASongsSettingBeatsItsAlbumsAndTheGeneralOne() throws {
+        let name = "eq-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let eq = EQSettings(defaults: defaults)
+        eq.playing(song: "1", album: "a")
+        let general = [Float](repeating: 1, count: 10), album = [Float](repeating: 2, count: 10), song = [Float](repeating: 3, count: 10)
+        eq.apply(general)
+        XCTAssertEqual(eq.gains, general)
+        eq.apply(album, scope: .album)
+        eq.apply(song, scope: .song)
+        XCTAssertEqual(eq.gains, song)
+        XCTAssertEqual(eq.heardScope, .song)
+        eq.playing(song: "2", album: "a")
+        XCTAssertEqual(eq.gains, album)
+        eq.playing(song: "3", album: "b")
+        XCTAssertEqual(eq.gains, general)
+        eq.playing(song: "1", album: "a")
+        eq.removeOwn(.song)
+        XCTAssertEqual(eq.gains, album)
+    }
+}

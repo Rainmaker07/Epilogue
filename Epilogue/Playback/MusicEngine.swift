@@ -72,6 +72,7 @@ final class MusicEngine {
         repeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "music.repeat") ?? "") ?? .off
         configureRemoteCommands()
         observeNotifications()
+        EQSettings.shared.onNeedsTap = { [weak self] in self?.attachEqualizer() }
         if let saved = AppFiles.load(MusicQueueSnapshot.self, from: Self.queueFile) { restore(saved) }
     }
 
@@ -374,10 +375,22 @@ final class MusicEngine {
             let detail = PlayerEngine.describe(item)
             Task { @MainActor in self?.itemDidFail(item, detail: detail) }
         }))
-        if EQSettings.shared.enabled {
+        if EQSettings.shared.enabled || EQMeter.shared.isListening {
             Task { await EQTap.attach(to: item) }
         }
         return item
+    }
+
+    /// The equalizer was switched on, or a song is to be measured: add it to what's already open.
+    private func attachEqualizer() {
+        for item in [currentItem, nextItem].compactMap({ $0 }) where item.audioMix == nil {
+            Task { await EQTap.attach(to: item) }
+        }
+    }
+
+    /// The equalizer setting of this song, or of its album, takes over.
+    func useEqualizer(for track: MusicTrack) {
+        EQSettings.shared.playing(song: model.key(track.id), album: track.albumID.map { model.key($0) })
     }
 
     private func computeNextIndex() -> Int? {
@@ -583,6 +596,7 @@ final class MusicEngine {
     }
 
     private func trackDidStart(_ track: MusicTrack) {
+        useEqualizer(for: track)
         if isPlaying { model.lastfm.nowPlaying(track) }
         loadArtwork(for: track)
         updateNowPlaying()

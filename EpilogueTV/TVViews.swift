@@ -290,16 +290,16 @@ struct TVEqualizerView: View {
                     }
                 }
             } footer: {
-                Text("The equalizer applies to songs that start after you change it.")
+                Text("This is the setting for all music. Songs and albums can have their own, from the player.")
             }
             Section("Bands") {
                 ForEach(0..<10, id: \.self) { band in
                     HStack(spacing: 24) {
                         Text(label(EQParams.frequencies[band]))
                         Spacer()
-                        Button { eq.setGain(band, max(-12, eq.gains[band] - 0.5)) } label: { Image(systemName: "minus") }
-                        Text(String(format: "%+.1f dB", eq.gains[band])).monospacedDigit().frame(width: 150)
-                        Button { eq.setGain(band, min(12, eq.gains[band] + 0.5)) } label: { Image(systemName: "plus") }
+                        Button { eq.setGain(band, max(-12, eq.general[band] - 0.5)) } label: { Image(systemName: "minus") }
+                        Text(String(format: "%+.1f dB", eq.general[band])).monospacedDigit().frame(width: 150)
+                        Button { eq.setGain(band, min(12, eq.general[band] + 0.5)) } label: { Image(systemName: "plus") }
                     }
                 }
             }

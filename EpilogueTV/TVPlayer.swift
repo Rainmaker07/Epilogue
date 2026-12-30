@@ -24,6 +24,7 @@ struct TVPlayItem: Identifiable, Hashable {
     var partKey: String? = nil
     /// For songs.
     var album: String? = nil
+    var albumID: String? = nil
 }
 
 enum TVSleepOption: Hashable {
@@ -175,6 +176,7 @@ final class TVPlayer {
         reports.server = { [weak self] in self?.server }
         configureRemoteCommands()
         observeAudioSession()
+        EQSettings.shared.onNeedsTap = { [weak self] in self?.attachEqualizer() }
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -196,7 +198,10 @@ final class TVPlayer {
         item.bookID = bookID
         item.bookStart = bookStart
         item.partKey = part.key
-        if !isBook { item.album = track.parentTitle }
+        if !isBook {
+            item.album = track.parentTitle
+            item.albumID = track.parentRatingKey
+        }
         return item
     }
 
@@ -400,6 +405,7 @@ final class TVPlayer {
             isPlaying = false
         }
         if let outgoing { startFade(outgoing: outgoing, target: targetVolume, length: fade) }
+        useEqualizer(for: item)
         loadArtwork(item)
         loadLyrics(item)
         if !sameItem, items.count == 1, item.mimeType == "audio/mp4", let server {
@@ -425,7 +431,7 @@ final class TVPlayer {
     /// The equalizer for songs; voice boost and silence skipping for books.
     private func attachSound(to item: AVPlayerItem, isBook: Bool) {
         if !isBook {
-            if EQSettings.shared.enabled, item.audioMix == nil { Task { await EQTap.attach(to: item) } }
+            if EQSettings.shared.enabled || EQMeter.shared.isListening, item.audioMix == nil { Task { await EQTap.attach(to: item) } }
             return
         }
         guard VoiceTap.boost || VoiceTap.skipsSilence else { item.audioMix = nil; return }
@@ -437,6 +443,18 @@ final class TVPlayer {
                 }
             }
         }
+    }
+
+    /// The equalizer was switched on, or a song is to be measured: add it to what's already open.
+    private func attachEqualizer() {
+        guard current?.isBook == false else { return }
+        for item in [player.currentItem, upcoming?.item].compactMap({ $0 }) { attachSound(to: item, isBook: false) }
+    }
+
+    /// The equalizer setting of this song, or of its album, takes over.
+    private func useEqualizer(for item: TVPlayItem) {
+        guard !item.isBook, let machine = server?.machineIdentifier else { return }
+        EQSettings.shared.playing(song: "\(machine):\(item.id)", album: item.albumID.map { "\(machine):\($0)" })
     }
 
     /// Hurries through a pause and returns to normal as soon as the reading continues.

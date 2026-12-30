@@ -145,7 +145,7 @@ struct EqualizerView: View {
                     Label("Presets", systemImage: "slider.vertical.3")
                 }
             } footer: {
-                Text("The equalizer applies to songs that start after you change it. Turn it off for the purest sound.")
+                Text("This is the setting for all music. Songs and albums can have their own, from the player. Turn it off for the purest sound.")
             }
             Section("Bands") {
                 ForEach(0..<10, id: \.self) { band in
@@ -154,10 +154,10 @@ struct EqualizerView: View {
                             .font(.ui(.subheadline).monospacedDigit())
                             .frame(width: 56, alignment: .leading)
                         Slider(
-                            value: Binding(get: { Double(eq.gains[band]) }, set: { eq.setGain(band, Float($0)) }),
+                            value: Binding(get: { Double(eq.general[band]) }, set: { eq.setGain(band, Float($0)) }),
                             in: -12...12, step: 0.5
                         )
-                        Text(String(format: "%+.1f", eq.gains[band]))
+                        Text(String(format: "%+.1f", eq.general[band]))
                             .font(.ui(.caption).monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: 44, alignment: .trailing)

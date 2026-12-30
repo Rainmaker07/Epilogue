@@ -46,6 +46,7 @@ struct MusicPlayerView: View {
     @State private var showLyrics = false
     @State private var showSettings = false
     @State private var showPlaylists = false
+    @State private var showEqualizer = false
 
     var body: some View {
         ZStack {
@@ -60,6 +61,7 @@ struct MusicPlayerView: View {
         .onChange(of: music.current == nil) { _, empty in if empty { dismiss() } }
         .sheet(isPresented: $showQueue) { QueueView() }
         .sheet(isPresented: $showLyrics) { LyricsView() }
+        .sheet(isPresented: $showEqualizer) { EqualizerSheet() }
         .sheet(isPresented: $showSettings) { MusicSettingsView() }
         .sheet(isPresented: $showPlaylists) {
             if let track = music.current { AddToPlaylistSheet(trackIDs: [track.id]) }
@@ -178,6 +180,12 @@ struct MusicPlayerView: View {
                     Image(systemName: "quote.bubble").frame(width: 56, height: 44)
                 }
                 .accessibilityLabel("Lyrics")
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                Button { showEqualizer = true } label: {
+                    Image(systemName: "slider.vertical.3").frame(width: 56, height: 44)
+                }
+                .accessibilityLabel("Equalizer")
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Capsule())
                 AirPlayButton()

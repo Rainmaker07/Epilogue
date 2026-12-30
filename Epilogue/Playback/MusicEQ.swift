@@ -3,7 +3,20 @@ import MediaToolbox
 import Observation
 import os
 
-/// Graphic equalizer settings (10 bands, ±12 dB).
+/// What an equalizer setting applies to. A song's own beats its album's, which beats the general one.
+enum EQScope: String, CaseIterable, Identifiable {
+    case song, album, all
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .song: return "This song"
+        case .album: return "This album"
+        case .all: return "All music"
+        }
+    }
+}
+
+/// Graphic equalizer settings (10 bands, ±12 dB): a general one, and others for single songs and albums.
 @MainActor @Observable
 final class EQSettings {
     static let shared = EQSettings()
@@ -18,34 +31,151 @@ final class EQSettings {
     ]
 
     private(set) var enabled: Bool
-    private(set) var gains: [Float]
+    private(set) var general: [Float]
+    /// Saved settings of single songs and albums.
+    private(set) var overrides: [String: [Float]]
+    /// The song that's playing and its album, as `overrides` knows them.
+    private(set) var songKey: String?
+    private(set) var albumKey: String?
 
-    private init() {
-        enabled = UserDefaults.standard.bool(forKey: "music.eq.enabled")
-        let saved = UserDefaults.standard.array(forKey: "music.eq.gains") as? [Double]
-        gains = saved?.count == 10 ? saved!.map { Float($0) } : [Float](repeating: 0, count: 10)
-        EQParams.shared.set(gains)
+    @ObservationIgnored private let defaults: UserDefaults
+    /// Set by the player: puts the equalizer into songs that are already open.
+    @ObservationIgnored var onNeedsTap: (() -> Void)?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        enabled = defaults.bool(forKey: "music.eq.enabled")
+        let saved = defaults.array(forKey: "music.eq.gains") as? [Double]
+        general = saved?.count == 10 ? saved!.map { Float($0) } : [Float](repeating: 0, count: 10)
+        let own = defaults.dictionary(forKey: "music.eq.overrides") as? [String: [Double]] ?? [:]
+        overrides = own.filter { $0.value.count == 10 }.mapValues { $0.map { Float($0) } }
+        push()
+    }
+
+    /// What plays right now.
+    var gains: [Float] { gains(for: .song) }
+
+    /// The setting in force for this scope: its own, or the next more general one.
+    func gains(for scope: EQScope) -> [Float] {
+        if scope == .song, let key = songKey, let own = overrides[key] { return own }
+        if scope != .all, let key = albumKey, let own = overrides[key] { return own }
+        return general
+    }
+
+    func hasOwn(_ scope: EQScope) -> Bool {
+        key(scope).map { overrides[$0] != nil } ?? false
+    }
+
+    /// The scope whose setting is the one being heard.
+    var heardScope: EQScope { hasOwn(.song) ? .song : hasOwn(.album) ? .album : .all }
+
+    private func key(_ scope: EQScope) -> String? {
+        switch scope {
+        case .song: return songKey
+        case .album: return albumKey
+        case .all: return nil
+        }
+    }
+
+    /// Another song started: its settings, or its album's, take over.
+    func playing(song: String?, album: String?) {
+        let newSong = song.map { "song:" + $0 }
+        let newAlbum = album.map { "album:" + $0 }
+        guard newSong != songKey || newAlbum != albumKey else { return }
+        songKey = newSong
+        albumKey = newAlbum
+        EQMeter.shared.stop()
+        push()
     }
 
     func setEnabled(_ value: Bool) {
         enabled = value
-        UserDefaults.standard.set(value, forKey: "music.eq.enabled")
+        defaults.set(value, forKey: "music.eq.enabled")
+        push()
+        if value { onNeedsTap?() }
     }
 
-    func setGain(_ band: Int, _ value: Float) {
-        guard gains.indices.contains(band) else { return }
-        gains[band] = value
+    /// Starts measuring the song that's playing, for a suggestion from its sound.
+    func listen() {
+        EQMeter.shared.start()
+        onNeedsTap?()
+    }
+
+    func setGain(_ band: Int, _ value: Float, scope: EQScope = .all) {
+        var changed = gains(for: scope)
+        guard changed.indices.contains(band) else { return }
+        changed[band] = value
+        apply(changed, scope: scope)
+    }
+
+    func apply(_ preset: [Float], scope: EQScope = .all) {
+        guard preset.count == 10 else { return }
+        if scope == .all {
+            general = preset
+            defaults.set(general.map { Double($0) }, forKey: "music.eq.gains")
+        } else if let key = key(scope) {
+            overrides[key] = preset
+            saveOverrides()
+        }
         push()
     }
 
-    func apply(_ preset: [Float]) {
-        gains = preset
+    /// Back to the more general setting.
+    func removeOwn(_ scope: EQScope) {
+        guard let key = key(scope) else { return }
+        overrides[key] = nil
+        saveOverrides()
         push()
+    }
+
+    private func saveOverrides() {
+        defaults.set(overrides.mapValues { $0.map { Double($0) } }, forKey: "music.eq.overrides")
     }
 
     private func push() {
-        UserDefaults.standard.set(gains.map { Double($0) }, forKey: "music.eq.gains")
-        EQParams.shared.set(gains)
+        // Switched off, every band is at zero, which leaves the sound untouched.
+        EQParams.shared.set(enabled ? gains : [Float](repeating: 0, count: 10))
+    }
+}
+
+/// Measures how much of each band a song has, for a suggestion made from its sound.
+final class EQMeter: @unchecked Sendable {
+    static let shared = EQMeter()
+    /// Seconds of music that are listened to.
+    static let seconds = 10.0
+
+    private struct State {
+        var listening = false
+        var energy = [Double](repeating: 0, count: 10)
+        var frames = 0.0
+        var needed = 0.0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func start() {
+        state.withLock { $0 = State(listening: true) }
+    }
+
+    func stop() { state.withLock { $0.listening = false } }
+
+    var isListening: Bool { state.withLock { $0.listening } }
+
+    /// How much has been heard, from 0 to 1.
+    var progress: Double { state.withLock { $0.needed > 0 ? min(1, $0.frames / $0.needed) : 0 } }
+
+    /// The energy per band once enough has been heard.
+    var result: [Double]? {
+        state.withLock { $0.needed > 0 && $0.frames >= $0.needed ? $0.energy.map { $0 / $0.frames } : nil }
+    }
+
+    func add(_ energy: [Double], frames: Int, sampleRate: Double) {
+        state.withLock {
+            guard $0.listening else { return }
+            for band in 0..<10 { $0.energy[band] += energy[band] }
+            $0.frames += Double(frames)
+            $0.needed = sampleRate * Self.seconds
+            if $0.frames >= $0.needed { $0.listening = false }
+        }
     }
 }
 
@@ -89,6 +219,7 @@ final class EQTapContext {
     var version = -1
     private var filters = [Biquad](repeating: Biquad(), count: 10)
     private var states: [[BiquadState]] = Array(repeating: [BiquadState](repeating: BiquadState(), count: 10), count: 8)
+    private var meterStates = [BiquadState](repeating: BiquadState(), count: 10)
 
     private func updateFilters(_ gains: [Float]) {
         for band in 0..<10 {
@@ -107,6 +238,31 @@ final class EQTapContext {
         }
     }
 
+    /// One band-pass filter per band over the first channel; its energy is what the song has there.
+    private func measure(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int) {
+        guard let buffer = buffers.first, let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { return }
+        let channels = max(1, Int(buffer.mNumberChannels))
+        let count = min(frames, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / channels)
+        var energy = [Double](repeating: 0, count: 10)
+        for band in 0..<10 where Double(EQParams.frequencies[band]) < sampleRate * 0.45 {
+            let w0 = 2 * Double.pi * Double(EQParams.frequencies[band]) / sampleRate
+            let alpha = sin(w0) / (2 * 1.41)
+            let a0 = 1 + alpha
+            let b0 = Float(alpha / a0), a1 = Float(-2 * cos(w0) / a0), a2 = Float((1 - alpha) / a0)
+            var s = meterStates[band]
+            var sum: Float = 0
+            for i in 0..<count {
+                let x = data[i * channels]
+                let y = b0 * x - b0 * s.x2 - a1 * s.y1 - a2 * s.y2
+                s.x2 = s.x1; s.x1 = x; s.y2 = s.y1; s.y1 = y
+                sum += y * y
+            }
+            meterStates[band] = s
+            energy[band] = Double(sum)
+        }
+        EQMeter.shared.add(energy, frames: count, sampleRate: sampleRate)
+    }
+
     func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
         guard supported, frames > 0 else { return }
         if let update = EQParams.shared.changed(since: version) {
@@ -114,6 +270,8 @@ final class EQTapContext {
             updateFilters(update.gains)
         }
         let buffers = UnsafeMutableAudioBufferListPointer(list)
+        // Before the equalizer, so its setting doesn't colour what is measured.
+        if EQMeter.shared.isListening { measure(buffers, frames: frames) }
         for (bufferIndex, buffer) in buffers.enumerated() {
             guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let channels = max(1, Int(buffer.mNumberChannels))

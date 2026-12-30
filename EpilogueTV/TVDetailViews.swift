@@ -19,6 +19,8 @@ struct TVBookDetail: View {
     @State private var fileChapters: [Chapter] = []
     @State private var tab = Tab.chapters
     @State private var showingSummary = false
+    /// Read from the file, as on the iPhone.
+    @State private var narrators: [String] = []
     private let stats = TVStats.shared
     private let bookmarks = TVBookmarks.shared
 
@@ -71,6 +73,22 @@ struct TVBookDetail: View {
            item.mimeType == "audio/mp4" {
             fileChapters = await TVPlayer.loadChapters(for: item, server: server)
         }
+        await loadNarrators(server)
+    }
+
+    private func loadNarrators(_ server: PlexServer) async {
+        let key = "\(server.machineIdentifier):\(book.ratingKey)"
+        var known = UserDefaults.standard.dictionary(forKey: "tv.narrators") as? [String: [String]] ?? [:]
+        if let saved = known[key] { narrators = saved; return }
+        guard let track = tracks.first,
+              let item = TVPlayer.item(for: track, server: server, subtitle: "", thumb: nil),
+              let names = await NarratorTag.read(url: item.url, mimeType: item.mimeType) else { return }
+        narrators = names
+        // Read again, as another book may have been saved in the meantime. tvOS keeps preferences small.
+        known = UserDefaults.standard.dictionary(forKey: "tv.narrators") as? [String: [String]] ?? [:]
+        if known.count >= 500 { known = [:] }
+        known[key] = names
+        UserDefaults.standard.set(known, forKey: "tv.narrators")
     }
 
     // MARK: Positions
@@ -183,7 +201,8 @@ struct TVBookDetail: View {
             Text(book.title)
                 .font(.display(size: 60, .bold))
                 .lineLimit(3)
-            Text(book.authorName)
+            Text(narrators.isEmpty ? book.authorName : "\(book.authorName) · read by \(narrators.joined(separator: ", "))")
+                .lineLimit(2)
                 .font(.ui(.title3, .medium))
                 .foregroundStyle(TVTheme.cream.opacity(0.85))
             if !facts.isEmpty {
@@ -276,6 +295,7 @@ struct TVBookDetail: View {
         let collections: String = book.collections.map { $0.tag }.joined(separator: ", ")
         var rows: [(String, String)] = []
         rows.append(("Author", book.authorName))
+        rows.append(("Narrator", narrators.joined(separator: ", ")))
         rows.append(("Length", length))
         rows.append(("Released", released))
         rows.append(("Publisher", publisher))
