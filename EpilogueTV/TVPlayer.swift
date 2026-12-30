@@ -22,6 +22,8 @@ struct TVPlayItem: Identifiable, Hashable {
     var bookStart: TimeInterval = 0
     /// Where the file is on the server, whatever address that has.
     var partKey: String? = nil
+    /// For songs.
+    var album: String? = nil
 }
 
 enum TVSleepOption: Hashable {
@@ -45,6 +47,8 @@ final class TVPlayer {
     private(set) var isPlaying = false
     private(set) var artwork: UIImage?
     private(set) var tint: Color = TVTheme.defaultTint
+    /// The colour the players take from the cover.
+    private(set) var cover = CoverColor.neutral
     private(set) var chapters: [Chapter] = [] {
         didSet { refreshChapterIndex() }
     }
@@ -143,6 +147,8 @@ final class TVPlayer {
     /// Where the listener is on the whole book's timeline.
     var bookPosition: TimeInterval { (current?.bookStart ?? 0) + position }
     var currentBookID: String? { current?.bookID }
+    /// What's left of the whole book.
+    var bookLeft: TimeInterval { max(0, items.reduce(0) { $0 + $1.duration } - bookPosition) }
 
     /// Chapters of a single-file audiobook: marks inside the file first, then Plex's list.
     static func loadChapters(for item: TVPlayItem, server: PlexServer) async -> [Chapter] {
@@ -190,6 +196,7 @@ final class TVPlayer {
         item.bookID = bookID
         item.bookStart = bookStart
         item.partKey = part.key
+        if !isBook { item.album = track.parentTitle }
         return item
     }
 
@@ -298,6 +305,7 @@ final class TVPlayer {
         showsNowPlaying = false
         artwork = nil
         artworkThumb = nil
+        cover = .neutral
         clearSleep()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -846,12 +854,28 @@ final class TVPlayer {
         }
     }
 
+    /// Looking lyrics up online was switched on or off.
+    func lyricsSettingChanged() {
+        if let current { loadLyrics(current) }
+    }
+
     private func loadLyrics(_ item: TVPlayItem) {
         lyrics = nil
-        guard !item.isBook, let key = item.lyricsKey, let server else { return }
+        guard !item.isBook, let server else { return }
         Task { [weak self] in
-            guard let text = try? await server.lyricsText(streamKey: key), let parsed = Lyrics.parse(text),
-                  self?.current?.id == item.id else { return }
+            var parsed: Lyrics?
+            var key = item.lyricsKey
+            // Song lists don't say which streams a file has; the song's own page does.
+            if key == nil, let full = try? await server.metadata(item.id) {
+                key = full.part?.streams.first { $0.streamType == 4 }?.key
+            }
+            if let key, let text = try? await server.lyricsText(streamKey: key) { parsed = Lyrics.parse(text) }
+            if parsed == nil, LRCLIB.isEnabled, self?.current?.id == item.id,
+               let text = await LRCLIB.text(name: "\(server.machineIdentifier)-\(item.id)", title: item.title,
+                                            artist: item.subtitle, album: item.album ?? "", duration: item.duration) {
+                parsed = Lyrics.parse(text)
+            }
+            guard let parsed, self?.current?.id == item.id else { return }
             self?.lyrics = parsed
         }
     }
@@ -880,6 +904,7 @@ final class TVPlayer {
         if item.thumb == artworkThumb, artwork != nil { return }
         artworkThumb = item.thumb
         artwork = nil
+        cover = .neutral
         artworkTask?.cancel()
         guard let server, let url = server.imageURL(item.thumb, size: 1024) else { return }
         artworkTask = Task { [weak self] in
@@ -887,6 +912,7 @@ final class TVPlayer {
                   !Task.isCancelled else { return }
             self?.artwork = image
             self?.tint = TVTheme.tint(from: image)
+            self?.cover = CoverColor.from(image)
             self?.updateNowPlaying()
         }
     }

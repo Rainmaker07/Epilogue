@@ -66,6 +66,8 @@ struct TVBookSettings: View {
 struct TVMusicSettings: View {
     @AppStorage("tv.leveling") private var leveling = true
     @AppStorage("tv.crossfade") private var crossfade = 0.0
+    @AppStorage(LRCLIB.settingKey) private var findLyrics = false
+    @Environment(TVPlayer.self) private var player
 
     var body: some View {
         List {
@@ -75,8 +77,16 @@ struct TVMusicSettings: View {
                 ForEach([3.0, 5.0, 8.0, 12.0], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
             }
             NavigationLink("Equalizer") { TVEqualizerView() }
+            Section {
+                Toggle("Find missing lyrics online", isOn: $findLyrics)
+            } header: {
+                Text("Lyrics")
+            } footer: {
+                Text("Songs without lyrics of their own are looked up on lrclib.net, a free community collection. Their title, artist, album and length are sent there.")
+            }
         }
         .navigationTitle("Music")
+        .onChange(of: findLyrics) { player.lyricsSettingChanged() }
     }
 }
 
@@ -204,49 +214,5 @@ struct TVConnectionView: View {
             addresses = model.savedAddresses
             adding = false
         }
-    }
-}
-
-/// Speed in small steps, for this book or for all of them.
-struct TVSpeedView: View {
-    @Environment(TVPlayer.self) private var player
-    private let choices: [Float] = [1, 1.2, 1.5, 1.75, 2]
-
-    var body: some View {
-        VStack(spacing: 40) {
-            Text("Speed").font(.display(.title2, .bold))
-            HStack(spacing: 50) {
-                Button { step(-0.05) } label: { Image(systemName: "minus") }
-                Text(String(format: "%.2f\u{00D7}", player.rate))
-                    .font(.display(size: 80, .bold).monospacedDigit())
-                    .frame(width: 300)
-                Button { step(0.05) } label: { Image(systemName: "plus") }
-            }
-            HStack(spacing: 24) {
-                ForEach(choices, id: \.self) { value in
-                    Button { set(value) } label: {
-                        HStack(spacing: 10) {
-                            if abs(player.rate - value) < 0.01 { Image(systemName: "checkmark") }
-                            Text(TimeFormat.speed(value))
-                        }
-                    }
-                }
-            }
-            Toggle("Only for this book", isOn: Binding(get: { player.hasOwnRate }, set: { player.setOwnRate($0) }))
-                .frame(maxWidth: 700)
-            Text(player.hasOwnRate
-                 ? "Other books keep playing at \(TimeFormat.speed(TVPlayer.generalRate))."
-                 : "Used for every book without a speed of its own.")
-                .font(.ui(.callout))
-                .foregroundStyle(.secondary)
-        }
-        .padding(80)
-    }
-
-    private func step(_ change: Float) { set(player.rate + change) }
-
-    private func set(_ value: Float) {
-        let rounded = min(3, max(0.5, (value * 20).rounded() / 20))
-        if abs(rounded - player.rate) > 0.001 { player.setRate(rounded) }
     }
 }

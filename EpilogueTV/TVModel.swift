@@ -6,7 +6,8 @@ struct TVGroup: Identifiable, Hashable {
     let name: String
     let books: [PlexMetadata]
     var isPlaylist = false
-    var id: String { (isPlaylist ? "p:" : "s:") + name }
+    var isAuthor = false
+    var id: String { (isPlaylist ? "p:" : isAuthor ? "a:" : "s:") + name }
 }
 
 /// Sign-in, server and library state for the Apple TV app. It only streams: nothing is downloaded.
@@ -365,7 +366,7 @@ final class TVModel {
         if let authorsCache { return authorsCache }
         var map: [String: [PlexMetadata]] = [:]
         for book in books { map[book.parentTitle ?? "Unknown Author", default: []].append(book) }
-        let built = map.map { TVGroup(name: $0.key, books: $0.value) }
+        let built = map.map { TVGroup(name: $0.key, books: $0.value, isAuthor: true) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         authorsCache = built
         return built

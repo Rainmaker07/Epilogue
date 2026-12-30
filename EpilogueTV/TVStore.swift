@@ -5,6 +5,9 @@ import Observation
 
 /// Shared code saves small files through this. The Apple TV only keeps preferences for good, so they go there.
 enum AppFiles {
+    /// For files that can be fetched again, such as looked-up lyrics.
+    static var directory: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0] }
+
     static func load<T: Decodable>(_ type: T.Type, from name: String) -> T? {
         UserDefaults.standard.data(forKey: "tv.file.\(name)").flatMap { try? JSONDecoder().decode(T.self, from: $0) }
     }

@@ -142,6 +142,7 @@ extension EnvironmentValues {
     @Entry var coverBase: Color = CoverColor.neutral.color
 }
 
+#if os(iOS)
 private struct CoverColored: ViewModifier {
     let url: URL?
     @State private var color: CoverColor
@@ -179,3 +180,4 @@ extension View {
     /// Fills the background with the cover's own colour.
     func coverColored(_ url: URL?) -> some View { modifier(CoverColored(url: url)) }
 }
+#endif

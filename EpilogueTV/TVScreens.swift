@@ -46,25 +46,6 @@ struct TVGroupCard: View {
     }
 }
 
-struct TVGroupDetail: View {
-    let group: TVGroup
-    @Environment(TVModel.self) private var model
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                Text(group.name).font(.display(.largeTitle, .bold)).padding(.horizontal, 60)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
-                    ForEach(group.books) { TVCoverButton(item: $0) }
-                }
-                .padding(.horizontal, 60)
-            }
-            .padding(.vertical, 40)
-        }
-        .background { TVTitleBackdrop(url: model.imageURL(group.books.first?.thumb, size: 256)) }
-    }
-}
-
 // MARK: - Home
 
 struct TVStatsTiles: View {
@@ -427,27 +408,6 @@ struct TVArtistCard: View {
     }
 }
 
-struct TVArtistDetail: View {
-    let artist: PlexMetadata
-    @Environment(TVModel.self) private var model
-    @State private var albums: [PlexMetadata] = []
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                Text(artist.title).font(.display(.largeTitle, .bold)).padding(.horizontal, 60)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
-                    ForEach(albums) { TVCoverButton(item: $0, music: true) }
-                }
-                .padding(.horizontal, 60)
-            }
-            .padding(.vertical, 40)
-        }
-        .background { TVTitleBackdrop(url: model.imageURL(artist.thumb, size: 256)) }
-        .task { albums = (try? await model.server?.cachedChildren(artist.ratingKey)) ?? [] }
-    }
-}
-
 /// Rows of songs; selecting one plays it and the songs after it.
 struct TVSongList: View {
     let songs: [PlexMetadata]
@@ -455,7 +415,7 @@ struct TVSongList: View {
     @Environment(TVPlayer.self) private var player
 
     var body: some View {
-        LazyVStack(spacing: 6) {
+        LazyVStack(spacing: 4) {
             ForEach(Array(songs.enumerated()), id: \.element.ratingKey) { offset, song in
                 Button { play(from: offset) } label: {
                     HStack(spacing: 20) {
@@ -466,9 +426,10 @@ struct TVSongList: View {
                             Text(song.originalTitle?.nonEmpty ?? song.grandparentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
-                        Text(TimeFormat.clock(song.seconds)).foregroundStyle(.secondary)
+                        Text(TimeFormat.clock(song.seconds)).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
+                .buttonStyle(TVRowStyle(current: player.current?.id == song.ratingKey))
             }
         }
         .padding(.horizontal, 60)
@@ -478,38 +439,6 @@ struct TVSongList: View {
         guard let server = model.server else { return }
         let window = Array(songs[offset..<min(songs.count, offset + 200)])
         let items = window.compactMap { TVPlayer.songItem($0, server: server) }
-        guard !items.isEmpty else { return }
-        player.start(items, at: 0, server: server)
-    }
-}
-
-struct TVPlaylistDetail: View {
-    let playlist: PlexMetadata
-    @Environment(TVModel.self) private var model
-    @Environment(TVPlayer.self) private var player
-    @State private var songs: [PlexMetadata] = []
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                Text(playlist.title).font(.display(.largeTitle, .bold)).padding(.horizontal, 60)
-                HStack(spacing: 24) {
-                    Button { play(songs) } label: { Label("Play", systemImage: "play.fill") }
-                    Button { play(songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
-                }
-                .disabled(songs.isEmpty)
-                .padding(.horizontal, 60)
-                TVSongList(songs: songs)
-            }
-            .padding(.vertical, 40)
-        }
-        .background { TVTitleBackdrop(url: model.imageURL(playlist.composite ?? playlist.thumb, size: 256)) }
-        .task { songs = (try? await model.server?.cachedPlaylistItems(playlist.ratingKey)) ?? [] }
-    }
-
-    private func play(_ list: [PlexMetadata]) {
-        guard let server = model.server else { return }
-        let items = list.prefix(300).compactMap { TVPlayer.songItem($0, server: server) }
         guard !items.isEmpty else { return }
         player.start(items, at: 0, server: server)
     }
@@ -573,70 +502,3 @@ struct TVSearchTab: View {
     }
 }
 
-// MARK: - Queue and lyrics
-
-struct TVQueueView: View {
-    @Environment(TVPlayer.self) private var player
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let current = player.current {
-                    Section("Now Playing") {
-                        VStack(alignment: .leading) {
-                            Text(current.title).font(.ui(.headline))
-                            Text(current.subtitle).font(.ui(.caption)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Section("Up Next") {
-                    ForEach(Array(player.items.enumerated()).filter { $0.offset > player.index }, id: \.element.id) { entry in
-                        Button { player.jump(to: entry.offset); dismiss() } label: {
-                            VStack(alignment: .leading) {
-                                Text(entry.element.title).lineLimit(1)
-                                Text(entry.element.subtitle).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        .contextMenu {
-                            Button("Play Next") { player.playNext(entry.element.id) }
-                            Button("Remove from Queue", role: .destructive) { player.removeFromQueue(entry.element.id) }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Queue")
-        }
-    }
-}
-
-struct TVLyricsView: View {
-    @Environment(TVPlayer.self) private var player
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let lyrics = player.lyrics {
-                        let active: Int? = lyrics.isSynced ? lyrics.lines.lastIndex(where: { ($0.time ?? .infinity) <= player.position + 0.2 }) : nil
-                        ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { offset, line in
-                            Text(line.text.isEmpty ? " " : line.text)
-                                .font(.display(.title2, offset == active ? .bold : .regular))
-                                .foregroundStyle(!lyrics.isSynced || offset == active ? Color.primary : Color.secondary)
-                                .id(offset)
-                        }
-                        .onChange(of: active) { _, value in
-                            if let value { withAnimation { proxy.scrollTo(value, anchor: .center) } }
-                        }
-                    } else {
-                        ContentUnavailableView("No lyrics", systemImage: "quote.bubble",
-                                               description: Text("Lyrics show up when the song's file has them embedded."))
-                    }
-                }
-                .padding(60)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .background(TVBackdrop(tint: player.tint))
-    }
-}

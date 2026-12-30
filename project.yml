@@ -200,6 +200,7 @@ targets:
           - PlaybackSupport.swift
           - VoiceDSP.swift
           - VoiceTap.swift
+          - LRCLIB.swift
       - path: Epilogue/Model
         includes:
           - NetworkMonitor.swift
@@ -210,7 +211,7 @@ targets:
           - StringExtras.swift
           - PlexReports.swift
       - path: Epilogue/Views/Components
-        includes: [MarqueeText.swift, Typeface.swift]
+        includes: [MarqueeText.swift, Typeface.swift, CoverColor.swift]
       - path: Epilogue/Resources/Fonts
     settings:
       base:
