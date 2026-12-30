@@ -16,6 +16,8 @@ struct AlbumDetailView: View {
     @Environment(MusicEngine.self) private var music
     @State private var items: [PlexMetadata] = []
     @State private var loaded = false
+    @State private var addingToPlaylist = false
+    @State private var shownArtist: String?
 
     var body: some View {
         if let album = model.music.album(albumID) {
@@ -40,21 +42,22 @@ struct AlbumDetailView: View {
                     }
                     .padding(.horizontal)
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button { music.play(tracks, startAt: 0, shuffled: false) } label: {
-                            Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
+                            Label("Play", systemImage: "play.fill").modifier(ActionCapsule(prominent: true))
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.plain)
                         Button { if !tracks.isEmpty { music.play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffled: true) } } label: {
-                            Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity).padding(.vertical, 6)
+                            Label("Shuffle", systemImage: "shuffle").modifier(ActionCapsule())
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.plain)
                         MusicDownloadButton(key: model.music.albumKey(albumID), title: album.title) {
                             try await model.server?.cachedChildren(albumID) ?? []
                         }
-                        HeartButton(id: albumID, rating: album.userRating).font(.ui(.title3))
+                        HeartButton(id: albumID, rating: album.userRating, circled: true)
+                            .buttonStyle(.plain)
+                            .font(.ui(.title3))
                     }
-                    .controlSize(.large)
                     .padding(.horizontal, 20)
                     .disabled(tracks.isEmpty)
 
@@ -66,6 +69,11 @@ struct AlbumDetailView: View {
                 .padding(.bottom, 32)
             }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { albumMenu(album, tracks: tracks) }
+            }
+            .sheet(isPresented: $addingToPlaylist) { AddToPlaylistSheet(trackIDs: tracks.map(\.id)) }
+            .navigationDestination(item: $shownArtist) { ArtistDetailView(artistID: $0) }
             .task(id: albumID) {
                 guard !loaded else { return }
                 // Saved copy first, then the server; the song list from the library cache is the last resort.
@@ -78,6 +86,28 @@ struct AlbumDetailView: View {
         } else {
             ContentUnavailableView("Album not found", systemImage: "square.stack")
         }
+    }
+
+    /// What can be done with the whole album.
+    private func albumMenu(_ album: PlexMetadata, tracks: [MusicTrack]) -> some View {
+        Menu {
+            Group {
+                Button { music.playNext(tracks) } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button { music.addToQueue(tracks) } label: {
+                    Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+                Button { addingToPlaylist = true } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
+            }
+            .disabled(tracks.isEmpty)
+            if let artistID = album.parentRatingKey {
+                Button { shownArtist = artistID } label: { Label("Go to Artist", systemImage: "person") }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
     }
 
     private func subtitle(_ album: PlexMetadata, tracks: [MusicTrack]) -> String {
@@ -131,17 +161,16 @@ struct ArtistDetailView: View {
                     Text(artist.title)
                         .font(.display(.largeTitle, .bold))
                         .multilineTextAlignment(.center)
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button { Task { await playAll(shuffled: false) } } label: {
-                            Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
+                            Label("Play", systemImage: "play.fill").modifier(ActionCapsule(prominent: true))
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.plain)
                         Button { Task { await playAll(shuffled: true) } } label: {
-                            Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity).padding(.vertical, 6)
+                            Label("Shuffle", systemImage: "shuffle").modifier(ActionCapsule())
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.plain)
                     }
-                    .controlSize(.large)
                     .padding(.horizontal, 20)
                     if let bio = artist.summary?.nonEmpty {
                         Text(bio)
@@ -203,20 +232,19 @@ struct PlaylistDetailView: View {
                         Text("\(tracks.count) songs · \(TimeFormat.duration(tracks.reduce(0) { $0 + $1.duration }))")
                             .font(.ui(.subheadline))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             Button { music.play(tracks, startAt: 0, shuffled: false) } label: {
-                                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
+                                Label("Play", systemImage: "play.fill").modifier(ActionCapsule(prominent: true))
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(.plain)
                             Button { if !tracks.isEmpty { music.play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffled: true) } } label: {
-                                Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity).padding(.vertical, 6)
+                                Label("Shuffle", systemImage: "shuffle").modifier(ActionCapsule())
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.plain)
                             MusicDownloadButton(key: model.music.playlistKey(playlistID), title: playlist.title) {
                                 try await model.server?.cachedPlaylistItems(playlistID) ?? []
                             }
                         }
-                        .controlSize(.large)
                         .disabled(tracks.isEmpty)
                     }
                     .frame(maxWidth: .infinity)

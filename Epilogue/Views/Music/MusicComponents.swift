@@ -59,9 +59,43 @@ struct AlbumGrid: View {
     }
 }
 
+/// The row of buttons on album, artist and playlist pages: everything is the same height.
+enum ActionRowMetrics {
+    static let height: CGFloat = 50
+}
+
+/// A wide button of that row, with its label on one line.
+struct ActionCapsule: ViewModifier {
+    var prominent = false
+
+    func body(content: Content) -> some View {
+        content
+            .font(.ui(.headline))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .foregroundStyle(prominent ? Color(red: 0.14, green: 0.08, blue: 0.02) : Color.accentColor)
+            .frame(maxWidth: .infinity)
+            .frame(height: ActionRowMetrics.height)
+            .contentShape(Capsule())
+            .glassEffect(prominent ? .regular.tint(.accentColor).interactive() : .regular.interactive(), in: Capsule())
+    }
+}
+
+/// A round button of that row.
+struct ActionCircle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(width: ActionRowMetrics.height, height: ActionRowMetrics.height)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: Circle())
+    }
+}
+
 struct HeartButton: View {
     let id: String
     let rating: Double?
+    /// As a round button of an action row.
+    var circled = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -69,9 +103,10 @@ struct HeartButton: View {
         Button {
             Task { await model.music.setFavourite(id, !favourite) }
         } label: {
-            Image(systemName: favourite ? "heart.fill" : "heart")
-                .foregroundStyle(favourite ? Color.pink : Color.primary)
+            let heart = Image(systemName: favourite ? "heart.fill" : "heart")
+                .foregroundStyle(favourite ? Color.pink : circled ? Color.accentColor : Color.primary)
                 .contentTransition(.symbolEffect(.replace))
+            if circled { heart.modifier(ActionCircle()) } else { heart }
         }
         .sensoryFeedback(.selection, trigger: favourite)
         .accessibilityLabel(favourite ? "Remove from Favourites" : "Add to Favourites")
@@ -265,11 +300,10 @@ struct MusicDownloadButton: View {
                 }
             }
             .font(.ui(.title3))
-            .frame(width: 30, height: 30)
+            .foregroundStyle(Color.accentColor)
+            .modifier(ActionCircle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
+        .buttonStyle(.plain)
         .accessibilityLabel(model.downloads.state(for: key).actionName)
         .confirmationDialog("Remove this download?", isPresented: $confirmRemoval, titleVisibility: .visible) {
             Button("Remove Download", role: .destructive) { model.downloads.remove(key) }
