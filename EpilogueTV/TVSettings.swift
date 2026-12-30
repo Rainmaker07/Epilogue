@@ -118,9 +118,16 @@ struct TVConnectionView: View {
             Section {
                 LabeledContent("Server", value: model.server?.name ?? "—")
                 LabeledContent("Address", value: model.server?.baseURL.absoluteString ?? "—")
+                if let server = model.server {
+                    LabeledContent("Route", value: PlexRelay.isRelay(server.baseURL) ? "Plex Relay (slow)" : "Direct")
+                }
                 Button(testing ? "Testing…" : "Test Connection", action: test)
                 if let testResult {
                     Text(testResult).font(.ui(.footnote)).foregroundStyle(.secondary)
+                }
+            } footer: {
+                if PlexRelay.isRelay(model.server?.baseURL) {
+                    Text("\(PlexRelay.notice) Turn on Remote Access in Plex, or add your server's VPN address below.")
                 }
             }
             Section("Servers") {

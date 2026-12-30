@@ -79,6 +79,12 @@ final class TVModel {
             phase = .ready
             await refresh()
         }
+        // Learns which addresses are Plex's relay, and leaves it if there's a direct way by now.
+        Task {
+            guard let accountToken, (try? await PlexTV.servers(token: accountToken)) != nil,
+                  PlexRelay.isRelay(server?.baseURL) else { return }
+            await reconnect()
+        }
     }
 
     // MARK: Sign in (type a short code at plex.tv/link)
@@ -302,7 +308,9 @@ final class TVModel {
 
     private func findServer() async -> Bool {
         guard let current = server, let accountToken else { return false }
-        if await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return true }
+        // The relay answers from anywhere, so it counts only when nothing direct does: look again each time.
+        let relayed = PlexRelay.isRelay(current.baseURL)
+        if !relayed, await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return true }
         for url in savedAddresses where url != current.baseURL {
             guard await PlexServer.identity(url, timeout: 2) == current.machineIdentifier,
                   server?.machineIdentifier == current.machineIdentifier else { continue }
@@ -314,7 +322,9 @@ final class TVModel {
         }
         guard let resources = try? await PlexTV.servers(token: accountToken),
               let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
-              let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else { return false }
+              let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else {
+            return relayed ? await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) : false
+        }
         var updated = current
         updated.baseURL = url
         updated.token = resource.accessToken ?? current.token

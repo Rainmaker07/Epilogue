@@ -251,7 +251,6 @@ targets:
         NSLocalNetworkUsageDescription: Epilogue connects to your Plex server on your local network to stream your audiobooks and music.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-          NSAllowsLocalNetworking: true
   EpilogueTests:
     type: bundle.unit-test
     platform: iOS

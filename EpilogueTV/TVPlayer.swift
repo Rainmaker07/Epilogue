@@ -550,7 +550,8 @@ final class TVPlayer {
         updateNowPlaying()
         report("paused")
         let reason = item.error?.localizedDescription ?? "The stream stopped."
-        errorMessage = "Couldn't play \"\(current?.title ?? "this file")\". \(reason)"
+        let relay = PlexRelay.isRelay(current?.url) ? "\n\n\(PlexRelay.notice)" : ""
+        errorMessage = "Couldn't play \"\(current?.title ?? "this file")\". \(reason)\(relay)"
     }
 
     private func itemEnded() {
