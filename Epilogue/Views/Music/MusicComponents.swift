@@ -110,6 +110,10 @@ struct TrackRow: View {
             }
             if model.downloads.isDownloaded(track: track.id) {
                 Image(systemName: "arrow.down.circle.fill").font(.ui(.caption)).foregroundStyle(.secondary)
+                    .accessibilityLabel("Downloaded")
+            } else if case .downloading = model.downloads.state(for: model.music.songKey(track.id)) {
+                ProgressView().controlSize(.small)
+                    .accessibilityLabel("Downloading")
             }
             Text(TimeFormat.clock(track.duration))
                 .font(.ui(.subheadline).monospacedDigit())
@@ -125,6 +129,37 @@ struct TrackMenu: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(MusicEngine.self) private var music
     @State private var showPlaylists = false
+    @AppStorage("music.downloadQuality") private var quality = 0
+
+    /// Download this one song, or take its own download away again.
+    @ViewBuilder private var downloadItem: some View {
+        let key = model.music.songKey(track.id)
+        switch model.downloads.state(for: key) {
+        case .downloaded:
+            Button(role: .destructive) { model.downloads.remove(key) } label: {
+                Label("Remove Download", systemImage: "trash")
+            }
+        case .downloading:
+            Button { model.downloads.cancel(key) } label: { Label("Cancel Download", systemImage: "xmark.circle") }
+        case .notDownloaded, .failed:
+            // A song that came with an album or playlist is here already.
+            if !model.downloads.isDownloaded(track: track.id) {
+                Button { download(key) } label: { Label("Download", systemImage: "arrow.down.circle") }
+            }
+        }
+    }
+
+    private func download(_ key: String) {
+        guard let server = model.server else { return }
+        let id = track.id
+        let title = "\(track.title) · \(track.artist)"
+        let quality = quality
+        Task {
+            await model.downloads.download(key: key, title: title, server: server, quality: quality) {
+                try await server.cachedList("/library/metadata/\(id)", suffix: "track-\(id)")
+            }
+        }
+    }
 
     func body(content: Content) -> some View {
         content
@@ -132,6 +167,7 @@ struct TrackMenu: ViewModifier {
                 Button { music.playNext([track]) } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
                 Button { music.addToQueue([track]) } label: { Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
                 Button { showPlaylists = true } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
+                downloadItem
                 let favourite = model.music.isFavourite(track.id, base: track.rating)
                 Button { Task { await model.music.setFavourite(track.id, !favourite) } } label: {
                     Label(favourite ? "Remove Favourite" : "Favourite", systemImage: favourite ? "heart.slash" : "heart")

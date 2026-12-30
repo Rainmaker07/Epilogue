@@ -93,7 +93,7 @@ struct MusicLibraryView: View {
         .navigationTitle("Library")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: part) {
-            if part == .songs || part == .favourites { await model.music.loadTracks() }
+            if part != .artists && part != .albums { await model.music.loadTracks() }
         }
         .refreshable { await model.music.refresh() }
     }
@@ -132,6 +132,7 @@ struct MusicLibraryView: View {
         let keys = Set(model.downloads.entries.filter { $0.value.completed }.keys)
         let albums = model.music.albums.filter { keys.contains(model.music.albumKey($0.ratingKey)) }
         let playlists = model.music.playlists.filter { keys.contains(model.music.playlistKey($0.ratingKey)) }
+        let songs = model.music.tracks.filter { keys.contains(model.music.songKey($0.ratingKey)) }
         return List {
             if !albums.isEmpty {
                 Section("Albums") {
@@ -158,12 +159,24 @@ struct MusicLibraryView: View {
                     }
                 }
             }
+            if !songs.isEmpty {
+                Section("Songs") {
+                    ForEach(Array(songs.enumerated()), id: \.element.ratingKey) { offset, item in
+                        Button {
+                            music.play(songs.map(MusicTrack.init), startAt: offset)
+                        } label: {
+                            TrackRow(track: MusicTrack(item), showArt: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
         .listStyle(.plain)
         .overlay {
-            if albums.isEmpty && playlists.isEmpty {
+            if albums.isEmpty && playlists.isEmpty && songs.isEmpty {
                 ContentUnavailableView("Nothing downloaded", systemImage: "arrow.down.circle",
-                                       description: Text("Download albums or playlists to play them offline."))
+                                       description: Text("Download albums, playlists or single songs to play them offline."))
             }
         }
     }

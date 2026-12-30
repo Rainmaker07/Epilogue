@@ -238,7 +238,7 @@ struct DownloadsView: View {
                         .swipeActions { Button("Remove", role: .destructive) { downloads.remove(key) } }
                     }
                 }
-                if keys.isEmpty { Text("Downloaded books and albums play without a connection.").foregroundStyle(.secondary) }
+                if keys.isEmpty { Text("Downloaded books, albums and songs play without a connection.").foregroundStyle(.secondary) }
             } header: {
                 Text("On This Device")
             }

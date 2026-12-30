@@ -330,6 +330,8 @@ final class MusicLibrary {
 
     func playlistKey(_ id: String) -> String { "music:playlist:\(id)" }
     func albumKey(_ id: String) -> String { "music:album:\(id)" }
+    /// A song downloaded on its own.
+    func songKey(_ id: String) -> String { "music:song:\(id)" }
 
     // MARK: Ratings
 
