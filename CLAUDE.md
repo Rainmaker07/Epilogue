@@ -42,6 +42,23 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 15. tvOS: no smart rewind, fixed skip lengths, shuffle and repeat not remembered.
 16. tvOS: every playlist's items are fetched again on each playlist load.
 17. iOS and tvOS each have their own server connection / address code (and much player logic); share the connection part.
+18. Watch: "Stopped. Tap to try again." removes the whole book first, so the files already downloaded are fetched again; any failure says the iPhone isn't reachable.
+19. Watch: unplugging headphones pauses the sound but the player still shows it as playing (no route change handling).
+20. Watch: books with a very large number of files (roughly 200+) may not reach the watch: the reply can pass the WatchConnectivity size limit. Unconfirmed.
+21. tvOS: "Continue Book n" and playing the next in a series start a multi-file book from the beginning when no file is part-way through (the book page resumes correctly).
+22. tvOS: series are numbered and ordered by release year, not book number, so "Book n" and "Play next in series" can be wrong.
+23. tvOS: Shuffle on an album, artist or playlist page leaves the player's shuffle button off, so it can't be undone.
+24. tvOS: Sign Out in Settings signs out with one click.
+25. The stats pill in Music opens whichever stats tab was last used, not music.
+26. "Books finished" for a year goes by last played, so reopening an old book moves it to this year.
+27. Equalizer boosts have no headroom or limiter, so loud songs could distort. Unconfirmed by ear.
+28. Siri "Play <book>" phrases probably don't know the book names (`updateAppShortcutParameters` is never called).
+29. A multi-file book's page doesn't mark the current file and shows only the first six (M4B chapter lists do mark it).
+30. "Remove Download" in a book's long-press menu deletes at once; the book page asks first.
+31. tvOS covers aren't kept (`AsyncImage`), so they can reload and flash while browsing.
+32. Some M4B chapter lists are read with one request per chapter, slow away from home the first time.
+33. The transcript rebuilds every visible paragraph twice a second while playing.
+34. The Appearance footer says album names scroll too (only song names do), and the font rows there use `.font(.subheadline)`.
 
 ## Tests
 `EpilogueTests` (XCTest, runs in the app on the simulator) covers resume position, progress sync, Plex reports, chapter reading and the sound maths. CI runs it after the builds; a failing test stops the build from reaching `main` and TestFlight. Add a test when changing any of those.
