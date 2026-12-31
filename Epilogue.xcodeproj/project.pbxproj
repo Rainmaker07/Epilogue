@@ -72,6 +72,7 @@
 		4BCCC79EF49EF6389AA99F98 /* Typeface.swift in Sources */ = {isa = PBXBuildFile; fileRef = F564D315C4CC9E330863CBD8 /* Typeface.swift */; };
 		4DEC42331D497E216A6C3B44 /* Markup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5781E0FA16D3EBACDFFC762F /* Markup.swift */; };
 		4E88E51D6EAE7A3A0DDA1F7B /* PlexTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB97B8892142209ACC4089F /* PlexTV.swift */; };
+		5036AF16E1834F1F9D338327 /* DownloadIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CC18DDD0B1ACA748B3B2F2 /* DownloadIndicator.swift */; };
 		55BA80C08775A458DDD89468 /* SourceSerif4-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = B5EDC1C729AE8D6EC40BDC7D /* SourceSerif4-OFL.txt */; };
 		5619B6DDABF972217B11D922 /* Literata-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6FC3FDD6040B8A9083D9C41F /* Literata-SemiBold.ttf */; };
 		562CCA60E8BA58E3D4021BF5 /* BookmarkExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19C84502F18235379FF3627D /* BookmarkExport.swift */; };
@@ -402,6 +403,7 @@
 		ED8220BAEE70C44444560DF0 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
 		EF8395082E1201FB222F98FD /* EpilogueWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpilogueWatchWidgets.swift; sourceTree = "<group>"; };
 		F04B6EBFF92D21BE739E1213 /* EpilogueTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpilogueTVApp.swift; sourceTree = "<group>"; };
+		F0CC18DDD0B1ACA748B3B2F2 /* DownloadIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadIndicator.swift; sourceTree = "<group>"; };
 		F0CCD9BA6A49D17ACBF25B70 /* VoiceTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTap.swift; sourceTree = "<group>"; };
 		F0D46D3C91669A1C3271A863 /* WatchDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDownload.swift; sourceTree = "<group>"; };
 		F33C39990A099B911286C196 /* Literata-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Literata-Regular.ttf"; sourceTree = "<group>"; };
@@ -679,6 +681,7 @@
 			children = (
 				1145920A3B143FAD4D5BF1FB /* Components.swift */,
 				0BB940D6B61F842A2060E086 /* CoverColor.swift */,
+				F0CC18DDD0B1ACA748B3B2F2 /* DownloadIndicator.swift */,
 				D78597A6C63E8D40FB4FA3FE /* MarqueeText.swift */,
 				157405F2C73AC105654778B6 /* PlayerChrome.swift */,
 				F564D315C4CC9E330863CBD8 /* Typeface.swift */,
@@ -1114,6 +1117,7 @@
 				FEA7960B3FF41293675877AE /* Components.swift in Sources */,
 				435E35E2B4D59DC84857953D /* ConnectionView.swift in Sources */,
 				DF3CBE7DAB2AB5C56142579A /* CoverColor.swift in Sources */,
+				5036AF16E1834F1F9D338327 /* DownloadIndicator.swift in Sources */,
 				853F9D2D46C83120DB956A27 /* DownloadManager.swift in Sources */,
 				9612C84977054BE11B838428 /* EPUB.swift in Sources */,
 				4184EE0E62BB7E51B616BAB1 /* EQSuggestion.swift in Sources */,
