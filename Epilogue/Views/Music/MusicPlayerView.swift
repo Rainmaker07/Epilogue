@@ -108,7 +108,8 @@ struct MusicPlayerView: View {
             Spacer()
             VStack(spacing: 2) {
                 Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
-                Text(track.album.nonEmpty ?? "Library").font(.ui(.caption, .semibold)).lineLimit(1)
+                Text(track.album.nonEmpty ?? "Library").font(.ui(.caption, .semibold)).lineLimit(2)
+                    .multilineTextAlignment(.center)
             }
             Spacer()
             Menu {

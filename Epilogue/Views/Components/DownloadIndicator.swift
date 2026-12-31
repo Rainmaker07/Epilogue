@@ -102,7 +102,7 @@ private struct DownloadPill: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(key.map { downloads.title(for: $0) } ?? "Downloads")
                             .font(.ui(.subheadline, .semibold))
-                            .lineLimit(1)
+                            .lineLimit(2)
                         Text(subtitle)
                             .font(.ui(.caption))
                             .foregroundStyle(current == nil && !downloads.newFailures.isEmpty ? Color.red : .secondary)

@@ -136,7 +136,7 @@ struct TrackRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                     .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Text(track.artist).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
