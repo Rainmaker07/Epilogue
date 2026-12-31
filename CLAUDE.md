@@ -24,6 +24,25 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 - "More by this artist" under an album's songs.
 - "Continue Book n" button, numbered covers and each book's status on the series and author pages.
 
+## Fix queue (found by reading the code; fix when asked, remove each one as it's done)
+1. A progress report for a book deleted from the server blocks every report behind it for up to 30 days (`PlexReports.run`: `metadata` throws and returns).
+2. "Download over cellular" doesn't affect downloads already queued; the pill only says "Waiting".
+3. Downloads started on a previous server stay "Waiting" for ever and the pill never goes.
+4. The download pill jumps between titles when two downloads run at once.
+5. Turning shuffle off moves "Play Next" songs to the end of the queue.
+6. Play / Shuffle on an artist page does nothing, without a message, when the song list can't be loaded.
+7. A saved (Tailscale) address gets only 2 seconds to answer before the relay wins.
+8. Covers are prefetched at full size over mobile data.
+9. Starting on the relay asks plex.tv for the server list up to three times.
+10. Song rows redraw with every bit of download progress.
+11. Albums without a cover show a book icon.
+12. Titles are still cut off on Home shelves, album rows and elsewhere (`LongTitle` covers only song lists and the player).
+13. Music has no sleep timer button (only Siri sets one).
+14. tvOS: "Mark as Finished" can be undone by the player's last report, and fails offline.
+15. tvOS: no smart rewind, fixed skip lengths, shuffle and repeat not remembered.
+16. tvOS: every playlist's items are fetched again on each playlist load.
+17. iOS and tvOS each have their own server connection / address code (and much player logic); share the connection part.
+
 ## Tests
 `EpilogueTests` (XCTest, runs in the app on the simulator) covers resume position, progress sync, Plex reports, chapter reading and the sound maths. CI runs it after the builds; a failing test stops the build from reaching `main` and TestFlight. Add a test when changing any of those.
 
