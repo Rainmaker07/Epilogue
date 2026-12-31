@@ -113,6 +113,22 @@ struct HeartButton: View {
     }
 }
 
+/// A song or album name: wraps onto a second line, or scrolls along one, as chosen under Appearance.
+struct LongTitle: View {
+    static let scrollKey = "titles.scroll"
+    let text: String
+    var alignment: Alignment = .leading
+    @AppStorage(LongTitle.scrollKey) private var scrolls = false
+
+    var body: some View {
+        if scrolls {
+            MarqueeText(text, alignment: alignment)
+        } else {
+            Text(text).lineLimit(2).multilineTextAlignment(alignment == .center ? .center : .leading)
+        }
+    }
+}
+
 struct TrackRow: View {
     let track: MusicTrack
     var number: Int?
@@ -134,9 +150,8 @@ struct TrackRow: View {
                     .frame(width: 44, height: 44)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
+                LongTitle(text: track.title)
                     .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                    .lineLimit(2)
                 Text(track.artist).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)

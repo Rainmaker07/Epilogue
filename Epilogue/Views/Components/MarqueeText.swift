@@ -5,6 +5,8 @@ import SwiftUI
 /// One line of text. If it doesn't fit, it scrolls past instead of being cut off.
 struct MarqueeText: View {
     let text: String
+    /// Where the line sits when it fits.
+    var alignment: Alignment = .leading
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     #if os(tvOS)
@@ -15,13 +17,16 @@ struct MarqueeText: View {
     private let speed: Double = 30
     #endif
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, alignment: Alignment = .leading) {
+        self.text = text
+        self.alignment = alignment
+    }
 
     var body: some View {
         // The hidden copy gives the line its height and takes whatever width there is.
         Text(text).lineLimit(1).hidden()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
+            .frame(maxWidth: .infinity, alignment: alignment)
+            .overlay(alignment: alignment) {
                 if reduceMotion {
                     Text(text).lineLimit(1)
                 } else {

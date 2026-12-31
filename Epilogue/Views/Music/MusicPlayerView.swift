@@ -108,9 +108,10 @@ struct MusicPlayerView: View {
             Spacer()
             VStack(spacing: 2) {
                 Text("PLAYING FROM").font(.ui(.caption2, .semibold)).foregroundStyle(.white.opacity(0.6))
-                Text(track.album.nonEmpty ?? "Library").font(.ui(.caption, .semibold)).lineLimit(2)
-                    .multilineTextAlignment(.center)
+                LongTitle(text: track.album.nonEmpty ?? "Library", alignment: .center).font(.ui(.caption, .semibold))
             }
+            // The name gets the room between the buttons; the spacers only what's left.
+            .layoutPriority(1)
             Spacer()
             Menu {
                 Button { showPlaylists = true } label: { Label("Add to Playlist…", systemImage: "music.note.list") }
