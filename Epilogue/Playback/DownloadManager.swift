@@ -64,6 +64,14 @@ final class DownloadManager {
     private(set) var active: [String: Double] = [:]
     private(set) var failures: [String: String] = [:]
     private var jobs: [String: Job]
+    /// For the indicator: what finished since the app started (newest first), failures not looked at yet,
+    /// and whether to show the tick that says everything has arrived.
+    private(set) var justFinished: [String] = []
+    private(set) var newFailures: Set<String> = []
+    private(set) var showsTick = false
+    @ObservationIgnored private var tickTask: Task<Void, Never>?
+    /// Names of downloads whose song list is still being fetched.
+    @ObservationIgnored private var pendingTitles: [String: String] = [:]
     /// Files left behind by downloads that no longer exist (made by older versions of the app).
     private(set) var leftoverBytes: Int64 = 0
 
@@ -112,7 +120,31 @@ final class DownloadManager {
     var hasAnything: Bool { !entries.isEmpty || !jobs.isEmpty || leftoverBytes > 0 }
     var failedKeys: [String] { failures.keys.sorted() }
 
-    func title(for key: String) -> String { entries[key]?.title ?? jobs[key]?.title ?? "Download" }
+    func title(for key: String) -> String { entries[key]?.title ?? jobs[key]?.title ?? pendingTitles[key] ?? "Download" }
+
+    /// How far a download has got, in words.
+    func progressText(_ key: String) -> String {
+        let done = active[key] ?? 0
+        if done <= 0 { return "Waiting" }
+        let percent = "\(Int(done * 100))%"
+        guard let job = jobs[key], job.files.count > 1 else { return percent }
+        return "\(job.files.filter { $0.bytes != nil }.count) of \(job.files.count) files · \(percent)"
+    }
+
+    func seenFailures() { newFailures = [] }
+
+    /// A download that stopped halfway can carry on; one that never started has to be asked for again.
+    func canRetry(_ key: String) -> Bool { jobs[key]?.failed == true }
+
+    func retry(_ key: String) {
+        guard let job = jobs[key], job.failed else { return }
+        jobs[key]?.failed = false
+        failures[key] = nil
+        newFailures.remove(key)
+        for file in job.files { attempts[taskID(key, file.track)] = nil }
+        active[key] = progress(of: key)
+        enqueue(key)
+    }
 
     /// What it's called in the downloads list, after a playlist was renamed.
     func rename(_ key: String, title: String) {
@@ -165,6 +197,9 @@ final class DownloadManager {
     ) async {
         guard active[key] == nil else { return }
         failures[key] = nil
+        newFailures.remove(key)
+        justFinished.removeAll { $0 == key }
+        pendingTitles[key] = title
         active[key] = 0
         do {
             let tracks = try await loadTracks()
@@ -181,6 +216,7 @@ final class DownloadManager {
             }
             guard !files.isEmpty else {
                 failures[key] = "There were no files to download."
+                newFailures.insert(key)
                 active[key] = nil
                 return
             }
@@ -189,7 +225,10 @@ final class DownloadManager {
             saveJobs()
             enqueue(key)
         } catch {
-            if active[key] != nil { failures[key] = error.localizedDescription }
+            if active[key] != nil {
+                failures[key] = error.localizedDescription
+                newFailures.insert(key)
+            }
             active[key] = nil
         }
     }
@@ -335,8 +374,12 @@ final class DownloadManager {
         jobs[key] = nil
         active[key] = nil
         failures[key] = nil
+        newFailures.remove(key)
         saveJobs()
         persist()
+        justFinished.removeAll { $0 == key }
+        justFinished.insert(key, at: 0)
+        if active.isEmpty { flashTick() }
         onCompleted?(key)
     }
 
@@ -344,9 +387,19 @@ final class DownloadManager {
     private func fail(_ key: String, _ message: String) {
         jobs[key]?.failed = true
         failures[key] = message
+        newFailures.insert(key)
         active[key] = nil
         stopTasks(of: key)
         saveJobs()
+    }
+
+    private func flashTick() {
+        showsTick = true
+        tickTask?.cancel()
+        tickTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { showsTick = false }
+        }
     }
 
     private func stopTasks(of key: String) {
@@ -364,6 +417,7 @@ final class DownloadManager {
         let job = jobs.removeValue(forKey: key)
         active[key] = nil
         failures[key] = nil
+        newFailures.remove(key)
         stopTasks(of: key)
         if let job { removeFiles(job.files.map(\.name) + job.files.compactMap(\.converted)) }
         saveJobs()
@@ -373,6 +427,8 @@ final class DownloadManager {
         if jobs[key] != nil { cancel(key) }
         let removed = entries.removeValue(forKey: key)
         failures[key] = nil
+        newFailures.remove(key)
+        justFinished.removeAll { $0 == key }
         if let removed { removeFiles(Array(removed.files.values)) }
         persist()
     }

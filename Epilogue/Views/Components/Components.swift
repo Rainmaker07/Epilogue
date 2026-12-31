@@ -437,7 +437,8 @@ struct RouteDestination: View {
 
 extension View {
     func withRoutes() -> some View {
-        navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+        modifier(DownloadIndicator())
+            .navigationDestination(for: Route.self) { RouteDestination(route: $0).modifier(DownloadIndicator()) }
     }
 }
 

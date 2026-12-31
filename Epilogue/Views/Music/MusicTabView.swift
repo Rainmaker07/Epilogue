@@ -110,6 +110,7 @@ struct MusicRouteDestination: View {
 
 extension View {
     func musicRoutes() -> some View {
-        navigationDestination(for: MusicRoute.self) { MusicRouteDestination(route: $0) }
+        modifier(DownloadIndicator())
+            .navigationDestination(for: MusicRoute.self) { MusicRouteDestination(route: $0).modifier(DownloadIndicator()) }
     }
 }

@@ -182,6 +182,7 @@ struct DownloadsView: View {
     @AppStorage(AppModel.downloadNextKey) private var downloadNext = false
     @AppStorage(AppModel.removeFinishedKey) private var removeFinished = false
     @AppStorage("music.downloadQuality") private var downloadQuality = 0
+    @AppStorage(DownloadIndicatorStyle.key) private var indicator = DownloadIndicatorStyle.pill
     @State private var confirmClear = false
 
     var body: some View {
@@ -227,6 +228,14 @@ struct DownloadsView: View {
                 Text("The next book is downloaded when you're most of the way through one. Finished books only leave this device, not your library.")
             }
             musicSection
+            Section {
+                Picker("Show progress as", selection: $indicator) {
+                    Text("Pill at the top").tag(DownloadIndicatorStyle.pill)
+                    Text("Ring in the top bar").tag(DownloadIndicatorStyle.ring)
+                }
+            } footer: {
+                Text("Shown while something is downloading. Tap it to see everything that's on its way.")
+            }
             Section {
                 ForEach(keys, id: \.self) { key in
                     if let entry = downloads.entries[key] {
