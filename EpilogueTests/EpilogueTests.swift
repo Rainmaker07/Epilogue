@@ -266,6 +266,16 @@ final class ReadAlongTests: XCTestCase {
         XCTAssertNil(timeline.word(at: 4000))
     }
 
+    func testOnlyStretchesWithAllTheirAudioAreWrittenDown() {
+        let url = URL(fileURLWithPath: "/a")
+        // The middle file of three isn't downloaded.
+        let sources = [ReadAlong.Source(url: url, start: 0, duration: 200), ReadAlong.Source(url: url, start: 400, duration: 100)]
+        XCTAssertTrue(ReadAlong.isHere(block: 0, sources: sources, duration: 500))
+        XCTAssertFalse(ReadAlong.isHere(block: 1, sources: sources, duration: 500))
+        XCTAssertFalse(ReadAlong.isHere(block: 2, sources: sources, duration: 500))
+        XCTAssertTrue(ReadAlong.isHere(block: 4, sources: sources, duration: 500))
+    }
+
     func testUnpackingAZip() {
         // "hello hello hello" packed the way zip files do it.
         let packed: [UInt8] = [0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x57, 0xC8, 0x40, 0x90, 0x00]

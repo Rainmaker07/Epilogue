@@ -58,3 +58,19 @@ struct MarqueeText: View {
         .id(text)
     }
 }
+
+/// A song or album name: wraps onto a second line, or scrolls along one, as chosen under Appearance.
+struct LongTitle: View {
+    static let scrollKey = "titles.scroll"
+    let text: String
+    var alignment: Alignment = .leading
+    @AppStorage(LongTitle.scrollKey) private var scrolls = false
+
+    var body: some View {
+        if scrolls {
+            MarqueeText(text, alignment: alignment)
+        } else {
+            Text(text).lineLimit(2).multilineTextAlignment(alignment == .center ? .center : .leading)
+        }
+    }
+}

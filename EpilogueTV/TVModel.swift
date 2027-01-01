@@ -414,6 +414,8 @@ final class TVModel {
             let unchanged = list.smart != true && list.updatedAt != nil && playlistStamps[list.ratingKey] == list.updatedAt
             guard let items = try? await server.cachedPlaylistItems(list.ratingKey, preferCache: unchanged) else { continue }
             playlistStamps[list.ratingKey] = list.updatedAt
+            // An automatic playlist with nothing in it yet (Plex makes "❤️ Tracks" by itself).
+            if items.isEmpty, list.smart == true { continue }
             var seen = Set<String>()
             var ordered: [PlexMetadata] = []
             var matched = 0

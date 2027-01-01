@@ -75,7 +75,7 @@ struct ReaderView: View {
         .task(id: book.id) {
             await readAlong.open(key, suggestion: book.language)
             while !Task.isCancelled {
-                if player.book?.id == book.id { readAlong.listen(at: player.position, sources: sources) }
+                if player.book?.id == book.id { readAlong.listen(at: player.position, sources: sources, duration: player.duration) }
                 try? await Task.sleep(for: .seconds(2))
             }
         }

@@ -280,6 +280,8 @@ final class TVPlayer {
         guard items.indices.contains(index) else { return }
         // Picking another chapter of the open book from its page is a jump too.
         let origin = items[index].bookID != nil && items[index].bookID == currentBookID && !atEnd ? bookPosition : nil
+        // A sleep timer for music stays on when other music is chosen.
+        let musicTimer = current?.isBook == false && !items[index].isBook ? sleepDeadline : nil
         report("stopped")           // the old item, before it is replaced
         loadedItem = nil
         TVStats.shared.flush()
@@ -306,6 +308,7 @@ final class TVPlayer {
         skipMimeHint = false
         errorMessage = nil
         clearSleep()
+        sleepDeadline = musicTimer
         dropUpcoming()
         let book = items[index].bookID
         if let book {

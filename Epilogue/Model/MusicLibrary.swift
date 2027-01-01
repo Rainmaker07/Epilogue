@@ -245,8 +245,10 @@ final class MusicLibrary {
                 verdicts[stamp] = verdict
                 if verdict { music.append(playlist) }
             } else if let items = try? await server.cachedPlaylistItems(playlist.ratingKey) {
-                let verdict = isMusic(items)
-                if !albums.isEmpty { verdicts[stamp] = verdict }
+                // An empty automatic playlist (Plex makes "❤️ Tracks" by itself) stays out until it has songs.
+                let waiting = items.isEmpty && playlist.smart == true
+                let verdict = !waiting && isMusic(items)
+                if !albums.isEmpty, !waiting { verdicts[stamp] = verdict }
                 if verdict { music.append(playlist) }
             }
         }
@@ -260,7 +262,7 @@ final class MusicLibrary {
 
     // Plex keeps one playlist list for the whole server, so audiobook playlists have to be left out here.
 
-    private static let verdictsKey = "music.playlistVerdicts"
+    private static let verdictsKey = "music.playlistVerdicts2"
 
     private var savedPlaylistVerdicts: [String: Bool] {
         defaults.dictionary(forKey: Self.verdictsKey) as? [String: Bool] ?? [:]

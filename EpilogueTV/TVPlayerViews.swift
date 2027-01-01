@@ -296,7 +296,7 @@ private struct TVBookScrubber: View {
 // MARK: - Music, full-screen artwork
 
 struct TVFullPlayer: View {
-    private enum Spot: Hashable { case screen, lyrics, equalizer, queue, split }
+    private enum Spot: Hashable { case screen, lyrics, equalizer, queue, split, sleep }
 
     @Binding var split: Bool
     @Environment(TVPlayer.self) private var player
@@ -306,6 +306,7 @@ struct TVFullPlayer: View {
     @State private var showQueue = false
     @State private var showLyrics = false
     @State private var showEqualizer = false
+    @State private var showSleep = false
     @FocusState private var focus: Spot?
 
     var body: some View {
@@ -332,7 +333,7 @@ struct TVFullPlayer: View {
         .animation(.easeInOut(duration: 0.4), value: hidden)
         .task(id: activity) {
             try? await Task.sleep(for: .seconds(6))
-            guard !Task.isCancelled, player.isPlaying, !showQueue, !showLyrics, !showEqualizer else { return }
+            guard !Task.isCancelled, player.isPlaying, !showQueue, !showLyrics, !showEqualizer, !showSleep else { return }
             hidden = true
             focus = .screen
         }
@@ -349,6 +350,8 @@ struct TVFullPlayer: View {
         .onChange(of: showQueue) { activity += 1 }
         .onChange(of: showLyrics) { activity += 1 }
         .onChange(of: showEqualizer) { activity += 1 }
+        .onChange(of: showSleep) { activity += 1 }
+        .fullScreenCover(isPresented: $showSleep) { TVMusicSleep() }
         .fullScreenCover(isPresented: $showEqualizer) { TVPlayerEqualizer() }
         .fullScreenCover(isPresented: $showQueue) { TVChapterList() }
         .fullScreenCover(isPresented: $showLyrics) { TVLyricsView() }
@@ -392,6 +395,9 @@ struct TVFullPlayer: View {
                 Button { showEqualizer = true } label: { Image(systemName: "slider.vertical.3") }
                     .focused($focus, equals: .equalizer)
                     .accessibilityLabel("Equalizer")
+                Button { showSleep = true } label: { Image(systemName: player.sleepActive ? "moon.fill" : "moon") }
+                    .focused($focus, equals: .sleep)
+                    .accessibilityLabel("Sleep timer")
                 Button { showQueue = true } label: { Image(systemName: "list.bullet") }
                     .focused($focus, equals: .queue)
                     .accessibilityLabel("Queue")
@@ -480,6 +486,7 @@ struct TVSplitPlayer: View {
     @Environment(TVPlayer.self) private var player
     @State private var side = Side.upNext
     @State private var showEqualizer = false
+    @State private var showSleep = false
     @FocusState private var onPlay: Bool
 
     var body: some View {
@@ -519,6 +526,9 @@ struct TVSplitPlayer: View {
                         Button { showEqualizer = true } label: { Image(systemName: "slider.vertical.3") }
                             .buttonStyle(TVRoundStyle(size: 76))
                             .accessibilityLabel("Equalizer")
+                        Button { showSleep = true } label: { Image(systemName: player.sleepActive ? "moon.fill" : "moon") }
+                            .buttonStyle(TVRoundStyle(size: 76))
+                            .accessibilityLabel("Sleep timer")
                         Button { split = false } label: { Image(systemName: "rectangle.inset.filled") }
                             .buttonStyle(TVRoundStyle(size: 76))
                             .accessibilityLabel("Show full-screen artwork")
@@ -532,6 +542,7 @@ struct TVSplitPlayer: View {
         }
         .defaultFocus($onPlay, true)
         .fullScreenCover(isPresented: $showEqualizer) { TVPlayerEqualizer() }
+        .fullScreenCover(isPresented: $showSleep) { TVMusicSleep() }
     }
 
     @ViewBuilder private var content: some View {
@@ -567,7 +578,7 @@ struct TVSplitPlayer: View {
             HStack(spacing: 22) {
                 TVItemThumb(thumb: item.thumb, side: 68)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).lineLimit(1)
+                    LongTitle(text: item.title)
                     Text(item.subtitle).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -763,7 +774,11 @@ struct TVSpeedPanel: View {
 struct TVSleepPanel: View {
     let done: () -> Void
     @Environment(TVPlayer.self) private var player
-    private let choices: [TVSleepOption] = [.minutes(15), .minutes(30), .minutes(45), .minutes(60), .endOfChapter]
+    private var choices: [TVSleepOption] {
+        player.current?.isBook == false
+            ? [.minutes(5), .minutes(15), .minutes(30), .minutes(45), .minutes(60)]
+            : [.minutes(15), .minutes(30), .minutes(45), .minutes(60), .endOfChapter]
+    }
 
     var body: some View {
         Text("Sleep Timer").font(.display(.title2, .bold)).padding(.bottom, 20)
@@ -790,6 +805,18 @@ struct TVSleepPanel: View {
             }
         }
         .buttonStyle(TVRowStyle())
+    }
+}
+
+/// The sleep timer over the music players.
+struct TVMusicSleep: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            TVCoverBackground()
+            TVSidePanel { TVSleepPanel { dismiss() } }
+        }
     }
 }
 

@@ -379,7 +379,7 @@ struct TVAlbumDetail: View {
                     TVSectionTitle("More by \(album.parentTitle ?? "this artist")")
                         .padding(.horizontal, 30)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 40) { ForEach(others) { TVCoverButton(item: $0, music: true) } }
+                        LazyHStack(alignment: .top, spacing: 40) { ForEach(others) { TVCoverButton(item: $0, music: true) } }
                             .padding(.horizontal, 90).padding(.vertical, 20)
                     }
                     .focusSection()
@@ -493,7 +493,7 @@ struct TVArtistDetail: View {
                     .focusSection()
                 TVSectionTitle("Albums").padding(.horizontal, 30)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 40) { ForEach(albums) { TVCoverButton(item: $0, music: true) } }
+                    LazyHStack(alignment: .top, spacing: 40) { ForEach(albums) { TVCoverButton(item: $0, music: true) } }
                         .padding(.horizontal, 90).padding(.vertical, 20)
                 }
                 .focusSection()
@@ -599,7 +599,7 @@ struct TVGroupDetail: View {
                 .padding(.horizontal, 90)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .focusSection()
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40, alignment: .top)], alignment: .leading, spacing: 50) {
                     ForEach(Array(group.books.enumerated()), id: \.element.ratingKey) { offset, book in
                         cell(book, number: numbered ? offset + 1 : nil)
                     }
@@ -634,7 +634,7 @@ struct TVGroupDetail: View {
                         }
                     }
                     .tvFocusRing()
-                Text(book.title).font(.ui(.callout, .semibold)).lineLimit(2)
+                LongTitle(text: book.title).font(.ui(.callout, .semibold))
                 Text(status(book)).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 TVBar(fraction: model.isFinished(book) ? 1 : (model.progress(for: book) ?? 0), height: 6)
             }
@@ -740,10 +740,10 @@ struct TVPlaylistDetail: View {
         }
     }
 
-    private func columns<Number: View>(number: Number, title: Text, artist: Text, album: Text, time: Text) -> some View {
+    private func columns<Number: View, Title: View>(number: Number, title: Title, artist: Text, album: Text, time: Text) -> some View {
         HStack(spacing: 24) {
             number.frame(width: 68)
-            title.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            title.frame(maxWidth: .infinity, alignment: .leading)
             artist.lineLimit(1).frame(width: 360, alignment: .leading)
             album.lineLimit(1).frame(width: 360, alignment: .leading)
             time.lineLimit(1).frame(width: 110, alignment: .trailing)
@@ -755,7 +755,7 @@ struct TVPlaylistDetail: View {
         return Button { play(songs, from: offset) } label: {
             columns(
                 number: TVItemThumb(thumb: song.parentThumb ?? song.thumb, side: 56),
-                title: Text(song.title),
+                title: LongTitle(text: song.title),
                 artist: Text(song.originalTitle?.nonEmpty ?? song.grandparentTitle ?? "").foregroundStyle(.secondary),
                 album: Text(song.parentTitle ?? "").foregroundStyle(.secondary),
                 time: Text(TimeFormat.clock(song.seconds)).foregroundStyle(.secondary)

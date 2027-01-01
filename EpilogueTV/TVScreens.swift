@@ -38,7 +38,7 @@ struct TVGroupCard: View {
                 TVCover(url: model.imageURL(group.books.first?.thumb), title: group.name)
                     .frame(width: 260, height: 260)
                     .tvFocusRing()
-                Text(group.name).font(.ui(.callout, .semibold)).lineLimit(1)
+                LongTitle(text: group.name).font(.ui(.callout, .semibold))
                 Text("\(group.books.count) book\(group.books.count == 1 ? "" : "s")").font(.ui(.caption)).foregroundStyle(.secondary)
             }
             .frame(width: 260)
@@ -86,7 +86,7 @@ struct TVHomeTab: View {
             if !items.isEmpty {
                 TVSectionTitle(title)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 40) { ForEach(items) { TVCoverButton(item: $0, music: music) } }
+                    LazyHStack(alignment: .top, spacing: 40) { ForEach(items) { TVCoverButton(item: $0, music: music) } }
                         .padding(.horizontal, 60).padding(.vertical, 20)
                 }
             }
@@ -306,7 +306,7 @@ struct TVBooksTab: View {
     }
 
     private func grid(_ books: [PlexMetadata]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40, alignment: .top)], alignment: .leading, spacing: 50) {
             ForEach(books) { TVCoverButton(item: $0) }
         }
         .padding(.horizontal, 60)
@@ -316,7 +316,7 @@ struct TVBooksTab: View {
         if list.isEmpty {
             ContentUnavailableView(emptyTitle, systemImage: "rectangle.stack", description: Text(emptyText))
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40, alignment: .top)], alignment: .leading, spacing: 50) {
                 ForEach(list) { TVGroupCard(group: $0) }
             }
             .padding(.horizontal, 60)
@@ -347,12 +347,12 @@ struct TVMusicTab: View {
 
                     switch mode {
                     case .albums:
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40, alignment: .top)], alignment: .leading, spacing: 50) {
                             ForEach(model.musicAlbums) { TVCoverButton(item: $0, music: true) }
                         }
                         .padding(.horizontal, 60)
                     case .artists:
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40, alignment: .top)], alignment: .leading, spacing: 50) {
                             ForEach(model.musicArtists) { TVArtistCard(artist: $0) }
                         }
                         .padding(.horizontal, 60)
@@ -365,7 +365,7 @@ struct TVMusicTab: View {
                                 NavigationLink { TVPlaylistDetail(playlist: list) } label: {
                                     HStack {
                                         Image(systemName: "music.note.list")
-                                        Text(list.title).lineLimit(1)
+                                        LongTitle(text: list.title)
                                         Spacer()
                                         Text("\(list.leafCount ?? 0) songs").foregroundStyle(.secondary)
                                     }
@@ -402,7 +402,7 @@ struct TVArtistCard: View {
                     .frame(width: 260, height: 260)
                     .clipShape(Circle())
                     .tvFocusRing(radius: 130, style: .circular)
-                Text(artist.title).font(.ui(.callout, .semibold)).lineLimit(1)
+                LongTitle(text: artist.title, alignment: .center).font(.ui(.callout, .semibold))
             }
             .frame(width: 260)
         }
@@ -424,7 +424,7 @@ struct TVSongList: View {
                         TVCover(url: model.imageURL(song.parentThumb ?? song.thumb, size: 256), title: "")
                             .frame(width: 64, height: 64)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(song.title).lineLimit(1)
+                            LongTitle(text: song.title)
                             Text(song.originalTitle?.nonEmpty ?? song.grandparentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
@@ -464,7 +464,7 @@ struct TVSearchTab: View {
                     if !results.artists.isEmpty {
                         TVSectionTitle("Artists")
                         ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 40) { ForEach(results.artists) { TVArtistCard(artist: $0) } }
+                            LazyHStack(alignment: .top, spacing: 40) { ForEach(results.artists) { TVArtistCard(artist: $0) } }
                                 .padding(.horizontal, 60).padding(.vertical, 20)
                         }
                     }
@@ -497,7 +497,7 @@ struct TVSearchTab: View {
         VStack(alignment: .leading, spacing: 10) {
             TVSectionTitle(title)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 40) { ForEach(items) { TVCoverButton(item: $0, music: music) } }
+                LazyHStack(alignment: .top, spacing: 40) { ForEach(items) { TVCoverButton(item: $0, music: music) } }
                     .padding(.horizontal, 60).padding(.vertical, 20)
             }
         }

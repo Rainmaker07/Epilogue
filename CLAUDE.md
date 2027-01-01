@@ -17,8 +17,7 @@ Both apps must eventually have the same features, but updates are **iOS-first**:
 Apple Watch remote (it belongs to the iPhone), offline downloads and offline library cache on tvOS, home-screen/lock-screen widgets, Live Activities, Siri/App Intents shortcuts, iCloud sync UI, reading along (the transcript needs Apple's on-device Speech API, which tvOS doesn't have, and ebooks are imported through the Files app). Metadata *editing* on tvOS is deferred until the user decides how it should work.
 
 ### tvOS backlog (iOS has it, tvOS does not yet)
-- "Scroll long titles" setting: song names move along one line instead of wrapping (`LongTitle`).
-- Sleep timer for music (TV has one for books only).
+(empty)
 
 ### iOS backlog (tvOS has it, iOS does not yet)
 - "Most Played" songs on the artist page.
@@ -26,8 +25,7 @@ Apple Watch remote (it belongs to the iPhone), offline downloads and offline lib
 - "Continue Book n" button, numbered covers and each book's status on the series and author pages.
 
 ## Fix queue (found by reading the code; fix when asked, remove each one as it's done)
-1. Reading along on a partly downloaded multi-file book saves empty transcript blocks for the parts whose files aren't there, and they are never written again (`ReadAlong.start` / `finish`). Unconfirmed.
-2. Empty automatic (smart) playlists such as Plex's "❤️ Tracks" show as blank tiles: hide smart playlists with no songs on iOS and tvOS; empty playlists the user created still show.
+(empty)
 
 ## Tests
 `EpilogueTests` (XCTest, runs in the app on the simulator) covers resume position, progress sync, Plex reports, chapter reading and the sound maths. CI runs it after the builds; a failing test stops the build from reaching `main` and TestFlight. Add a test when changing any of those.

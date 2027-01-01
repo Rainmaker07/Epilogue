@@ -121,9 +121,7 @@ extension Font {
 
 struct TypefaceSettingsView: View {
     @State private var setting = TypefaceSetting.shared
-    #if os(iOS)
     @AppStorage(LongTitle.scrollKey) private var scrollTitles = false
-    #endif
 
     var body: some View {
         List {
@@ -138,13 +136,11 @@ struct TypefaceSettingsView: View {
             } footer: {
                 Text("Used for titles, large numbers and the small player. Figtree is used for all text in the app's pages.")
             }
-            #if os(iOS)
             Section {
                 Toggle("Scroll long titles", isOn: $scrollTitles)
             } footer: {
                 Text("Song, album and book names that don't fit move along one line. Off, they wrap onto a second line.")
             }
-            #endif
         }
         .navigationTitle("Appearance")
         #if !os(tvOS)

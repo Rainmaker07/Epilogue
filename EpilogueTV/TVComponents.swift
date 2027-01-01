@@ -147,7 +147,7 @@ struct TVLine: View {
             }
             .frame(width: 48)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).lineLimit(2).multilineTextAlignment(.leading)
+                LongTitle(text: title)
                 if let detail { Text(detail).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 16)

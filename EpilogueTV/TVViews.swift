@@ -230,7 +230,7 @@ struct TVCoverButton: View {
                         if !music, let progress = model.progress(for: item) { TVRing(progress: progress) }
                     }
                     .tvFocusRing()
-                Text(item.title).font(.ui(.callout, .semibold)).lineLimit(1)
+                LongTitle(text: item.title).font(.ui(.callout, .semibold))
                 Text(caption).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: 260)
@@ -280,7 +280,7 @@ struct TVShelfGrid: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40)], alignment: .leading, spacing: 50) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 40, alignment: .top)], alignment: .leading, spacing: 50) {
                 ForEach(items) { TVCoverButton(item: $0, music: true) }
             }
             .padding(60)

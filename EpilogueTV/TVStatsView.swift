@@ -179,7 +179,7 @@ struct TVYearView: View {
                 if !finished.isEmpty {
                     TVSectionTitle("Finished")
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 40) { ForEach(finished) { TVCoverButton(item: $0) } }
+                        LazyHStack(alignment: .top, spacing: 40) { ForEach(finished) { TVCoverButton(item: $0) } }
                             .padding(.vertical, 20)
                     }
                 }

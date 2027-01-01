@@ -185,7 +185,7 @@ final class ReadAlong {
     // MARK: Listening
 
     /// Called while the reader is on screen: writes down the current block and the next ones.
-    func listen(at position: TimeInterval, sources: [Source]) {
+    func listen(at position: TimeInterval, sources: [Source], duration: TimeInterval) {
         if case .failed = status { return }
         guard !key.isEmpty, !sources.isEmpty else { return }
         let total = sources.map { $0.start + $0.duration }.max() ?? 0
@@ -195,7 +195,7 @@ final class ReadAlong {
             rebuild()
         }
         let wanted = (current...(current + Self.ahead)).filter {
-            Double($0) * Self.blockLength < total - 1 && blocks[$0] == nil
+            Double($0) * Self.blockLength < total - 1 && blocks[$0] == nil && Self.isHere(block: $0, sources: sources, duration: duration)
         }
         guard let next = wanted.first else {
             if worker == nil { status = .idle }
@@ -205,6 +205,15 @@ final class ReadAlong {
         if let workingOn, workingOn < current || workingOn > current + Self.ahead { stop() }
         guard worker == nil else { return }
         start(block: next, sources: sources)
+    }
+
+    /// Whether all the audio of a block is on this device. One with a file missing is left for later,
+    /// or it would be saved as empty or half written for good.
+    nonisolated static func isHere(block: Int, sources: [Source], duration: TimeInterval) -> Bool {
+        let from = Double(block) * blockLength
+        let to = min(from + blockLength, duration)
+        let covered = sources.reduce(0) { $0 + max(0, min(to, $1.start + $1.duration) - max(from, $1.start)) }
+        return covered >= to - from - 2
     }
 
     func stop() {
@@ -298,7 +307,8 @@ final class ReadAlong {
         for name in names where name.hasSuffix(".json") {
             guard let number = Int(name.dropLast(5)),
                   let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
-                  let words = try? JSONDecoder().decode([TimedWord].self, from: data) else { continue }
+                  // An empty one may be from a file that wasn't downloaded yet: written down again.
+                  let words = try? JSONDecoder().decode([TimedWord].self, from: data), !words.isEmpty else { continue }
             blocks[number] = words
         }
         rebuild()
