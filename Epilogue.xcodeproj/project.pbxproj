@@ -131,6 +131,7 @@
 		9B5F2D2D827DCB9972E10BDA /* PlexHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC1E7AA9FBA3126BBCA0D39E /* PlexHTTP.swift */; };
 		9BD2BE6A437522EBCCB78CF8 /* LibraryDiskCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB8267F3DD79200CEECE9DE /* LibraryDiskCache.swift */; };
 		9E7E640022E7B2D37EEAF150 /* MP4Chapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8DBBECFDFE99E95990FB5E5 /* MP4Chapters.swift */; };
+		A22B2E93626733086FF4F760 /* PlexFinder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 369B59342C5F17F45B14DF39 /* PlexFinder.swift */; };
 		A24F5EBB96087CC0EE0419F4 /* EpilogueWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 902EEFD51225ABC061C851BB /* EpilogueWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A9B205E73C7FBC200C4E5FE2 /* Figtree-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AD807E75414C9084893C9689 /* Figtree-SemiBold.ttf */; };
 		AA04097401EB74CE50CB3490 /* ShakeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8220BAEE70C44444560DF0 /* ShakeDetector.swift */; };
@@ -149,6 +150,7 @@
 		C387076568A2C8AEDDD3F747 /* MusicDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9BACDE81994209DE1B19F1 /* MusicDetailViews.swift */; };
 		C461C40CE253D1C7F53D027E /* MarqueeText.swift in Sources */ = {isa = PBXBuildFile; fileRef = D78597A6C63E8D40FB4FA3FE /* MarqueeText.swift */; };
 		C49606C85961ADB0A2643A27 /* Figtree-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1A323678B7DFC3852A2CC038 /* Figtree-Regular.ttf */; };
+		C77662845CEFD6A71F312E21 /* PlexFinder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 369B59342C5F17F45B14DF39 /* PlexFinder.swift */; };
 		C7890E4D6EDC73E90626C64B /* EpilogueWatchWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF8395082E1201FB222F98FD /* EpilogueWatchWidgets.swift */; };
 		CB58A1A29AD4C79ADB3403C4 /* AuthorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A78456566BF045F4A00452D /* AuthorsView.swift */; };
 		CBC8691043C2E8CAC3539267 /* TextMatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6436C8AAF0B3A56562561F1 /* TextMatch.swift */; };
@@ -311,6 +313,7 @@
 		2FDB274DCD61585CDAA4BA50 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		3117E0313805D7F0F84B4A99 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3457CF86FE8978006A7BEDA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		369B59342C5F17F45B14DF39 /* PlexFinder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexFinder.swift; sourceTree = "<group>"; };
 		382D64FFCE4728981063FC91 /* TVSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettings.swift; sourceTree = "<group>"; };
 		396ABA5A373E1F6352E739CE /* WatchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchViews.swift; sourceTree = "<group>"; };
 		39A15AF646A1ABAE92F99A32 /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
@@ -741,6 +744,7 @@
 		C3D56662ECEDFAD731F93B22 /* Plex */ = {
 			isa = PBXGroup;
 			children = (
+				369B59342C5F17F45B14DF39 /* PlexFinder.swift */,
 				EC1E7AA9FBA3126BBCA0D39E /* PlexHTTP.swift */,
 				C9C19AF595DEAD6CF6D7E327 /* PlexModels.swift */,
 				054219253575D624A4771C8B /* PlexServer.swift */,
@@ -1065,6 +1069,7 @@
 				9692743F467242EA7CFF62CA /* NarratorTag.swift in Sources */,
 				1631213ED9E5C1EA62ABCF68 /* NetworkMonitor.swift in Sources */,
 				D17991612E5CAB4CECD0D4EA /* PlaybackSupport.swift in Sources */,
+				A22B2E93626733086FF4F760 /* PlexFinder.swift in Sources */,
 				9B5F2D2D827DCB9972E10BDA /* PlexHTTP.swift in Sources */,
 				49208166AD860CA91E799256 /* PlexModels.swift in Sources */,
 				D19B4CEB6F3613AB04D95275 /* PlexReports.swift in Sources */,
@@ -1163,6 +1168,7 @@
 				F9F4E9F312FCAE28846CF95B /* PlayerChrome.swift in Sources */,
 				31FB688E0CA62C7A9C813DB7 /* PlayerEngine.swift in Sources */,
 				72AE1B64BD15E7788C07AF6B /* PlayerView.swift in Sources */,
+				C77662845CEFD6A71F312E21 /* PlexFinder.swift in Sources */,
 				B3A2D1809819F6E7B3649EF2 /* PlexHTTP.swift in Sources */,
 				CC8B63D74338DAAA05C260A7 /* PlexModels.swift in Sources */,
 				27B814AA3A2E9CED74CE7180 /* PlexReports.swift in Sources */,
