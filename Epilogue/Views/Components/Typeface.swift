@@ -142,7 +142,7 @@ struct TypefaceSettingsView: View {
             Section {
                 Toggle("Scroll long titles", isOn: $scrollTitles)
             } footer: {
-                Text("Song and album names that don't fit move along one line. Off, they wrap onto a second line.")
+                Text("Song, album and book names that don't fit move along one line. Off, they wrap onto a second line.")
             }
             #endif
         }
@@ -156,11 +156,11 @@ struct TypefaceSettingsView: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("A Christmas Carol").font(typeface.font(.title2, .bold))
-                Text("\(typeface.name) \u{2022} \(typeface.note)").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(typeface.name) \u{2022} \(typeface.note)").font(.ui(.subheadline)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if setting.choice == typeface {
-                Image(systemName: "checkmark").font(.headline).foregroundStyle(.tint)
+                Image(systemName: "checkmark").font(.ui(.headline)).foregroundStyle(.tint)
             }
         }
         .padding(.vertical, 6)

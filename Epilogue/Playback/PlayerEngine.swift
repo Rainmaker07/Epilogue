@@ -191,6 +191,9 @@ final class PlayerEngine {
             return
         }
         guard let server = model.server else { return }
+        if model.isFinished(book), let played = model.lastPlayed(book) {
+            model.progress.keepFinishDate(model.key(book.id), played)
+        }
         isLoading = true
         defer { if request == startRequest { isLoading = false } }
         do {

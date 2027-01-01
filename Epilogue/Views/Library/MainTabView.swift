@@ -60,9 +60,8 @@ struct BookTile: View {
                 .overlay(alignment: .topTrailing) { badges }
                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(book.title)
+                LongTitle(text: book.title)
                     .font(.ui(.subheadline, .semibold))
-                    .lineLimit(1)
                 Text(book.author)
                     .font(.ui(.caption))
                     .foregroundStyle(.secondary)
@@ -135,7 +134,7 @@ struct BookGrid: View {
     let books: [Book]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18)], spacing: 24) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18, alignment: .top)], spacing: 24) {
             ForEach(books) { book in
                 NavigationLink(value: Route.book(book.id)) {
                     BookTile(book: book)
@@ -152,6 +151,7 @@ struct BookContextMenu: ViewModifier {
     let book: Book
     @Environment(AppModel.self) private var model
     @Environment(PlayerEngine.self) private var player
+    @State private var confirmRemoval = false
 
     func body(content: Content) -> some View {
         content.contextMenu {
@@ -163,7 +163,7 @@ struct BookContextMenu: ViewModifier {
             let key = model.key(book.id)
             switch model.downloads.state(for: key) {
             case .downloaded:
-                Button(role: .destructive) { model.downloads.remove(key) } label: {
+                Button(role: .destructive) { confirmRemoval = true } label: {
                     Label("Remove Download", systemImage: "trash")
                 }
             case .downloading:
@@ -188,6 +188,9 @@ struct BookContextMenu: ViewModifier {
                     Label("Mark as Finished", systemImage: "checkmark.circle")
                 }
             }
+        }
+        .confirmationDialog("Remove this download?", isPresented: $confirmRemoval, titleVisibility: .visible) {
+            Button("Remove Download", role: .destructive) { model.downloads.remove(model.key(book.id)) }
         }
     }
 }

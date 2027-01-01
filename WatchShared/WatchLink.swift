@@ -102,10 +102,21 @@ enum WatchCoder {
     static func encode<T: Encodable>(_ value: T) -> Data? {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        return try? encoder.encode(value)
+        guard let data = try? encoder.encode(value) else { return nil }
+        // A message between phone and watch holds about 65 KB, which a book with hundreds of files passes.
+        guard data.count > 50_000, let packed = try? (data as NSData).compressed(using: .zlib) else { return data }
+        return Data([marker]) + (packed as Data)
     }
 
+    /// In front of compressed data; anything else is a property list, which starts with "bplist".
+    private static let marker: UInt8 = 0x7A
+
     static func decode<T: Decodable>(_ type: T.Type, _ data: Data) -> T? {
-        try? PropertyListDecoder().decode(type, from: data)
+        var plain = data
+        if data.first == marker {
+            guard let unpacked = try? (Data(data.dropFirst()) as NSData).decompressed(using: .zlib) else { return nil }
+            plain = unpacked as Data
+        }
+        return try? PropertyListDecoder().decode(type, from: plain)
     }
 }

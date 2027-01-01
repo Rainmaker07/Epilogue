@@ -23,7 +23,7 @@ struct MusicHomeView: View {
                                         VStack(alignment: .leading, spacing: 8) {
                                             CoverView(url: model.imageURL(playlist.composite, size: 400), title: playlist.title)
                                                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
-                                            Text(playlist.title).font(.ui(.subheadline, .semibold)).lineLimit(1)
+                                            LongTitle(text: playlist.title).font(.ui(.subheadline, .semibold))
                                         }
                                         .frame(width: 150)
                                     }
@@ -142,7 +142,7 @@ struct MusicLibraryView: View {
                                 CoverView(url: model.imageURL(album.thumb, size: 120), title: "", cornerRadius: 6)
                                     .frame(width: 44, height: 44)
                                 VStack(alignment: .leading) {
-                                    Text(album.title).lineLimit(1)
+                                    LongTitle(text: album.title)
                                     Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary)
                                 }
                             }
@@ -193,7 +193,7 @@ struct MusicLibraryView: View {
                                 CoverView(url: model.imageURL(album.thumb, size: 120), title: "", cornerRadius: 6)
                                     .frame(width: 48, height: 48)
                                 VStack(alignment: .leading) {
-                                    Text(album.title).lineLimit(1)
+                                    LongTitle(text: album.title)
                                     Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary)
                                 }
                             }
@@ -243,7 +243,7 @@ struct PlaylistsView: View {
                     CoverView(url: model.imageURL(playlist.composite, size: 160), title: "", cornerRadius: 8)
                         .frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(playlist.title).font(.ui(.headline)).lineLimit(1)
+                        LongTitle(text: playlist.title).font(.ui(.headline))
                         Text("\(playlist.leafCount ?? 0) songs\(playlist.smart == true ? " · Smart" : "")")
                             .font(.ui(.subheadline))
                             .foregroundStyle(.secondary)
@@ -337,7 +337,7 @@ struct MusicSearchView: View {
                                 CoverView(url: model.imageURL(album.thumb, size: 120), title: "", cornerRadius: 6)
                                     .frame(width: 44, height: 44)
                                 VStack(alignment: .leading) {
-                                    Text(album.title).lineLimit(1)
+                                    LongTitle(text: album.title)
                                     Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary)
                                 }
                             }

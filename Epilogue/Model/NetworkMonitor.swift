@@ -14,6 +14,10 @@ final class NetworkMonitor {
     /// Readable from any thread or actor.
     nonisolated static var isOnlineNow: Bool { flag.withLock { $0 } }
 
+    nonisolated private static let costly = OSAllocatedUnfairLock(initialState: false)
+    /// Mobile data, a phone's hotspot or Low Data Mode: not the time to fetch things ahead.
+    nonisolated static var isExpensiveNow: Bool { costly.withLock { $0 } }
+
     /// Called when the device moves to another network (Wi-Fi to cellular, home to elsewhere) and is online there.
     @ObservationIgnored var onRouteChange: (() -> Void)?
     @ObservationIgnored private var route: String?
@@ -23,6 +27,8 @@ final class NetworkMonitor {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             NetworkMonitor.flag.withLock { $0 = online }
+            let expensive = path.isExpensive || path.isConstrained
+            NetworkMonitor.costly.withLock { $0 = expensive }
             let route = online ? path.availableInterfaces.first?.name ?? "" : "offline"
             Task { @MainActor in
                 guard let self else { return }

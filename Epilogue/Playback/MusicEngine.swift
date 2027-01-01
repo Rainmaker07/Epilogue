@@ -19,6 +19,8 @@ final class MusicEngine {
         }
     }
     private(set) var isBuffering = false
+    /// When the sleep timer will pause, while one is running.
+    private(set) var sleepDeadline: Date?
     private(set) var shuffle: Bool
     private(set) var repeatMode: RepeatMode
     private(set) var lyrics: Lyrics?
@@ -120,8 +122,10 @@ final class MusicEngine {
         if queue.isEmpty { play(tracks); return }
         settleFade()
         let entries = tracks.map { QueueEntry(track: $0) }
+        // In the unshuffled list too they follow this song, so turning shuffle off leaves them next.
+        let here = queue.indices.contains(index) ? original.firstIndex { $0.id == queue[index].id } : nil
+        original.insert(contentsOf: entries, at: here.map { $0 + 1 } ?? original.count)
         queue.insert(contentsOf: entries, at: index + 1)
-        original.append(contentsOf: entries)
         prepareNext()
     }
 
@@ -173,6 +177,7 @@ final class MusicEngine {
     }
 
     func stop() {
+        pause(after: 0)
         finishCurrentTrack()
         cancelFade()
         generation += 1
@@ -212,13 +217,17 @@ final class MusicEngine {
         updateNowPlaying()
     }
 
-    /// The sleep timer from Siri and Shortcuts. 0 turns it off.
+    /// The sleep timer, from the player, Siri or Shortcuts. 0 turns it off.
     func pause(after minutes: Int) {
         sleepTask?.cancel()
+        sleepDeadline = nil
         guard minutes > 0 else { return }
+        sleepDeadline = Date().addingTimeInterval(TimeInterval(minutes * 60))
         sleepTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(minutes * 60))
-            if !Task.isCancelled { self?.pause() }
+            guard !Task.isCancelled else { return }
+            self?.sleepDeadline = nil
+            self?.pause()
         }
     }
 

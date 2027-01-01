@@ -127,6 +127,8 @@ struct TVScrubber: View {
 // MARK: - Audiobook player
 
 struct TVBookPlayer: View {
+    @AppStorage(TVPlayer.skipBackKey) private var skipBack = 15.0
+    @AppStorage(TVPlayer.skipForwardKey) private var skipForward = 30.0
     private enum Panel { case speed, sleep }
     private enum Spot: Hashable { case play, speed, sleep }
 
@@ -213,12 +215,12 @@ struct TVBookPlayer: View {
         HStack(spacing: 34) {
             Button { player.previous() } label: { Image(systemName: "backward.end.fill") }
                 .buttonStyle(TVRoundStyle(size: 90))
-            Button { player.skip(by: -15) } label: { Image(systemName: "gobackward.15") }
+            Button { player.skip(by: -skipBack) } label: { Image(systemName: "gobackward.\(Int(skipBack))") }
                 .buttonStyle(TVRoundStyle(size: 104))
             Button { player.togglePlayPause() } label: { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill") }
                 .buttonStyle(TVRoundStyle(size: 140, solid: true))
                 .focused($focus, equals: .play)
-            Button { player.skip(by: 30) } label: { Image(systemName: "goforward.30") }
+            Button { player.skip(by: skipForward) } label: { Image(systemName: "goforward.\(Int(skipForward))") }
                 .buttonStyle(TVRoundStyle(size: 104))
             Button { player.next() } label: { Image(systemName: "forward.end.fill") }
                 .buttonStyle(TVRoundStyle(size: 90))
@@ -849,6 +851,8 @@ struct TVLyricsText: View {
 // MARK: - What's playing, on the main menus
 
 struct TVNowBar: View {
+    @AppStorage(TVPlayer.skipBackKey) private var skipBack = 15.0
+    @AppStorage(TVPlayer.skipForwardKey) private var skipForward = 30.0
     @Environment(TVPlayer.self) private var player
 
     var body: some View {
@@ -867,11 +871,11 @@ struct TVNowBar: View {
                 }
                 .buttonStyle(TVRowStyle())
                 .frame(width: 800)
-                Button { player.skip(by: -15) } label: { Image(systemName: "gobackward.15") }
+                Button { player.skip(by: -skipBack) } label: { Image(systemName: "gobackward.\(Int(skipBack))") }
                     .buttonStyle(TVRoundStyle(size: 72))
                 Button { player.togglePlayPause() } label: { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill") }
                     .buttonStyle(TVRoundStyle(size: 76, solid: true))
-                Button { player.skip(by: 30) } label: { Image(systemName: "goforward.30") }
+                Button { player.skip(by: skipForward) } label: { Image(systemName: "goforward.\(Int(skipForward))") }
                     .buttonStyle(TVRoundStyle(size: 72))
             }
             .padding(.horizontal, 24)

@@ -175,24 +175,43 @@ enum MP4Chapters {
             for _ in 0..<runCount where r + 12 <= stsc.upperBound { runs.append((Int(be32(moov, r)), Int(be32(moov, r + 4)))); r += 12 }
             guard !offsets.isEmpty, !runs.isEmpty, !sizes.isEmpty else { continue }
 
-            var marks: [(TimeInterval, String)] = []
-            var sample = 0
-            for chunk in 0..<offsets.count where sample < sizes.count {
+            var samples: [(offset: Int64, size: Int)] = []
+            for chunk in 0..<offsets.count where samples.count < sizes.count {
                 let per = runs.last { $0.first <= chunk + 1 }?.per ?? 1
                 var offset = offsets[chunk]
-                for _ in 0..<per where sample < sizes.count {
-                    let size = sizes[sample]
-                    if size > 2, size < 2000, let data = await source.read(offset, size) {
-                        let b = [UInt8](data)
-                        let length = Int(b[0]) << 8 | Int(b[1])
-                        if length > 0, 2 + length <= b.count {
-                            let text = String(bytes: b[2..<(2 + length)], encoding: .utf8)
-                                ?? String(bytes: b[2..<(2 + length)], encoding: .utf16) ?? ""
-                            marks.append((sample < starts.count ? starts[sample] : 0, text))
-                        }
-                    }
-                    offset += Int64(size); sample += 1
+                for _ in 0..<per where samples.count < sizes.count {
+                    let size = sizes[samples.count]
+                    samples.append((offset, size))
+                    offset += Int64(size)
                 }
+            }
+            var marks: [(TimeInterval, String)] = []
+            // Titles that lie close together in the file are fetched with one request.
+            var first = 0
+            while first < samples.count {
+                let from = samples[first].offset
+                var to = from + Int64(samples[first].size)
+                var last = first
+                while last + 1 < samples.count, samples[last + 1].offset >= to, samples[last + 1].offset - to < 65_536,
+                      samples[last + 1].offset + Int64(samples[last + 1].size) - from < 524_288 {
+                    last += 1
+                    to = samples[last].offset + Int64(samples[last].size)
+                }
+                if to > from, to - from < 524_288, let data = await source.read(from, Int(to - from)) {
+                    let block = [UInt8](data)
+                    for sample in first...last {
+                        let size = samples[sample].size
+                        let at = Int(samples[sample].offset - from)
+                        guard size > 2, size < 2000, at + size <= block.count else { continue }
+                        let b = Array(block[at..<(at + size)])
+                        let length = Int(b[0]) << 8 | Int(b[1])
+                        guard length > 0, 2 + length <= b.count else { continue }
+                        let text = String(bytes: b[2..<(2 + length)], encoding: .utf8)
+                            ?? String(bytes: b[2..<(2 + length)], encoding: .utf16) ?? ""
+                        marks.append((sample < starts.count ? starts[sample] : 0, text))
+                    }
+                }
+                first = last + 1
             }
             return build(marks) ?? []
         }

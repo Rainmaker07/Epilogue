@@ -36,11 +36,15 @@ final class TVModel {
     /// Bumped whenever the server or libraries change, so late answers from the old ones are ignored.
     @ObservationIgnored private var libraryGeneration = 0
     @ObservationIgnored var onLeaveServer: (() -> Void)?
+    /// Sends a finished or unplayed mark to Plex, and says whether everything about a book has arrived.
+    @ObservationIgnored var sendMark: ((String, Bool) -> Void)?
+    @ObservationIgnored var isDelivered: ((String) -> Bool)?
     /// The server was found at another address, or another one was chosen.
     @ObservationIgnored var onServerChange: ((PlexServer) -> Void)?
     @ObservationIgnored private var reconnecting: Task<Bool, Never>?
     @ObservationIgnored private var seriesCache: [TVGroup]?
     @ObservationIgnored private var authorsCache: [TVGroup]?
+    @ObservationIgnored private var playlistStamps: [String: Int] = [:]
     private(set) var musicAlbums: [PlexMetadata] = []
     private(set) var isLoading = false
     private(set) var musicArtists: [PlexMetadata] = []
@@ -81,8 +85,11 @@ final class TVModel {
         }
         // Learns which addresses are Plex's relay, and leaves it if there's a direct way by now.
         Task {
-            guard let accountToken, (try? await PlexTV.servers(token: accountToken)) != nil,
-                  PlexRelay.isRelay(server?.baseURL) else { return }
+            guard let accountToken else { return }
+            if !PlexRelay.isRelay(server?.baseURL) {
+                guard (try? await PlexTV.servers(token: accountToken)) != nil,
+                      PlexRelay.isRelay(server?.baseURL) else { return }
+            }
             await reconnect()
         }
     }
@@ -160,6 +167,7 @@ final class TVModel {
         fractions = [:]
         finishedOverrides = [:]
         playedAt = [:]
+        playlistStamps = [:]
     }
 
     // MARK: Server and libraries
@@ -271,9 +279,10 @@ final class TVModel {
             let items = try? await server.albums(sections: bookSectionIDs)
             guard generation == libraryGeneration else { return true }
             if let items {
-                // The server's answer now includes anything marked here.
-                finishedOverrides = [:]
+                // The server's answer includes what was marked here, except what is still on its way.
+                finishedOverrides = finishedOverrides.filter { isDelivered?($0.key) == false }
                 books = byTitle(items)
+                for book in books where isFinished(book) { noteFinished(book.ratingKey, at: book.lastViewedAt) }
             } else { ok = false }
         }
         if !musicSectionIDs.isEmpty {
@@ -308,33 +317,17 @@ final class TVModel {
 
     private func findServer() async -> Bool {
         guard let current = server, let accountToken else { return false }
-        // The relay answers from anywhere, so it counts only when nothing direct does: look again each time.
-        let relayed = PlexRelay.isRelay(current.baseURL)
-        if !relayed, await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return true }
-        for url in savedAddresses where url != current.baseURL {
-            guard await PlexServer.identity(url, timeout: 2) == current.machineIdentifier,
-                  server?.machineIdentifier == current.machineIdentifier else { continue }
-            var updated = current
-            updated.baseURL = url
+        let found = await PlexFinder.find(current, saved: savedAddresses, accountToken: accountToken)
+        // Signed out or switched in the meantime: leave things as they are.
+        guard server?.machineIdentifier == current.machineIdentifier else { return false }
+        switch found {
+        case .unchanged: return true
+        case .nowhere: return false
+        case .moved(let updated):
             save(updated)
             server = updated
             return true
         }
-        guard let resources = try? await PlexTV.servers(token: accountToken),
-              let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
-              let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else {
-            return relayed ? await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) : false
-        }
-        var updated = current
-        updated.baseURL = url
-        updated.token = resource.accessToken ?? current.token
-        // Signed out or switched in the meantime: leave things as they are.
-        guard server?.machineIdentifier == current.machineIdentifier else { return false }
-        if updated != current {
-            save(updated)
-            server = updated
-        }
-        return true
     }
 
     private func rebuildContinueListening() {
@@ -347,6 +340,7 @@ final class TVModel {
         fractions[bookID] = min(1, fraction)
         if fraction >= 0.995 {
             finishedOverrides[bookID] = true
+            noteFinished(bookID, at: nil)
             rebuildContinueListening()
         } else {
             finishedOverrides[bookID] = fraction > 0.005 ? false : nil
@@ -365,10 +359,32 @@ final class TVModel {
         if let seriesCache { return seriesCache }
         var map: [String: [PlexMetadata]] = [:]
         for book in books { if let name = book.collections.first?.tag, !name.isEmpty { map[name, default: []].append(book) } }
-        let built = map.map { TVGroup(name: $0.key, books: $0.value.sorted { ($0.year ?? .max, $0.title) < ($1.year ?? .max, $1.title) }) }
+        let built = map.map { TVGroup(name: $0.key, books: Self.seriesOrder($0.value)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         seriesCache = built
         return built
+    }
+
+    /// By the number in the sort title or title ("Book 3", "Vol. 2", "#4") when every book has one; otherwise
+    /// by sort titles you've set in Plex, then release year. Numbers typed on the iPhone don't reach the TV.
+    private static func seriesOrder(_ books: [PlexMetadata]) -> [PlexMetadata] {
+        func number(_ book: PlexMetadata) -> Double? {
+            let pattern = #"(?i)(?:\bbook|\bvol(?:ume|\.)?|\bpart|\bband|\bteil|#)\s*(\d+(?:\.\d+)?)"#
+            for text in [book.titleSort, book.title].compactMap({ $0 }) {
+                if let match = text.firstMatch(of: try! Regex(pattern)), let found = match.output[1].substring.flatMap({ Double($0) }) {
+                    return found
+                }
+            }
+            return nil
+        }
+        let numbers = books.map { number($0) }
+        if numbers.allSatisfy({ $0 != nil }), Set(numbers).count == books.count {
+            return zip(books, numbers).sorted { ($0.1 ?? 0) < ($1.1 ?? 0) }.map(\.0)
+        }
+        if books.allSatisfy({ $0.titleSort != nil && $0.titleSort != $0.title }) {
+            return books.sorted { ($0.titleSort ?? "").localizedStandardCompare($1.titleSort ?? "") == .orderedAscending }
+        }
+        return books.sorted { ($0.year ?? .max, $0.title) < ($1.year ?? .max, $1.title) }
     }
 
     var authors: [TVGroup] {
@@ -394,7 +410,10 @@ final class TVModel {
         var groups: [TVGroup] = []
         var music: [PlexMetadata] = []
         for list in lists {
-            guard let items = try? await server.cachedPlaylistItems(list.ratingKey) else { continue }
+            // Unchanged since it was last read (smart playlists change by themselves, so not those).
+            let unchanged = list.smart != true && list.updatedAt != nil && playlistStamps[list.ratingKey] == list.updatedAt
+            guard let items = try? await server.cachedPlaylistItems(list.ratingKey, preferCache: unchanged) else { continue }
+            playlistStamps[list.ratingKey] = list.updatedAt
             var seen = Set<String>()
             var ordered: [PlexMetadata] = []
             var matched = 0
@@ -464,17 +483,28 @@ final class TVModel {
     }
 
     func setFinished(_ book: PlexMetadata, _ finished: Bool) async {
-        guard let server else { return }
+        guard server != nil else { return }
         finishedOverrides[book.ratingKey] = finished
+        if finished { noteFinished(book.ratingKey, at: nil) } else { fractions[book.ratingKey] = nil }
         rebuildContinueListening()
-        do {
-            if finished { try await server.scrobble(book.ratingKey) } else { try await server.unscrobble(book.ratingKey) }
-            if !finished { fractions[book.ratingKey] = nil }
-        } catch {
-            finishedOverrides[book.ratingKey] = nil
-            rebuildContinueListening()
-            errorMessage = error.localizedDescription
-        }
+        sendMark?(book.ratingKey, finished)
+    }
+
+    // MARK: When books were finished (listening again moves Plex's date, not this one)
+
+    private var finishDatesKey: String { "tv.finishedOn.\(server?.machineIdentifier ?? "")" }
+
+    private var finishDates: [String: Int] { defaults.dictionary(forKey: finishDatesKey) as? [String: Int] ?? [:] }
+
+    private func noteFinished(_ id: String, at time: Int?) {
+        var dates = finishDates
+        guard dates[id] == nil else { return }
+        dates[id] = time ?? Int(Date().timeIntervalSince1970)
+        defaults.set(dates, forKey: finishDatesKey)
+    }
+
+    func finishedOn(_ book: PlexMetadata) -> Date? {
+        (finishDates[book.ratingKey] ?? book.lastViewedAt).map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 
     func isInReadingList(_ book: PlexMetadata) -> Bool { readingList.contains(book.ratingKey) }
@@ -543,9 +573,7 @@ final class TVModel {
     /// Connects to the current server at this address and remembers it. Returns what went wrong, or nil.
     func useAddress(_ url: URL) async -> String? {
         guard let current = server else { return "Choose a server first." }
-        guard let found = await PlexServer.identity(url, timeout: 8) else { return "Nothing answered at that address." }
-        guard found == current.machineIdentifier else { return "A different server answers there. Choose it in the list of servers instead." }
-        guard await PlexServer.isReachable(url, token: current.token, timeout: 8) else { return "The server there didn't accept your account." }
+        if let problem = await PlexFinder.problem(with: url, for: current) { return problem }
         guard server?.machineIdentifier == current.machineIdentifier else { return nil }
         if !savedAddresses.contains(url) {
             defaults.set(savedAddresses.map(\.absoluteString) + [url.absoluteString], forKey: addressKey(current))

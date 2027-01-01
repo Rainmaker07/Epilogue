@@ -30,6 +30,7 @@ struct MusicTabView: View {
                 .playerChrome()
             }
         }
+        .environment(\.coverSymbol, "music.note")
         .task { await model.music.loadIfNeeded() }
     }
 }

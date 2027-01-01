@@ -407,7 +407,10 @@ struct BookDetailView: View {
     }
 
     private func trackList(_ book: Book) -> some View {
-        let shown = showAllTracks ? tracks : Array(tracks.prefix(6))
+        let current = tracks.count > 1 ? currentFileIndex(book) : nil
+        // Six files, starting a little before the one you're in.
+        let first = showAllTracks ? 0 : max(0, min((current ?? 0) - 1, tracks.count - 6))
+        let shown = showAllTracks ? tracks : Array(tracks.dropFirst(first).prefix(6))
         return sectionCard(tracks.count == 1 ? "File" : "Chapters") {
             VStack(spacing: 0) {
                 if tracks.count == 1 {
@@ -416,7 +419,8 @@ struct BookDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 8)
                 }
-                ForEach(Array(shown.enumerated()), id: \.element.id) { index, track in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { position, track in
+                    let index = first + position
                     Button {
                         Task { await play(book, trackIndex: index) }
                     } label: {
@@ -429,7 +433,10 @@ struct BookDetailView: View {
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 20)
-                            if (track.viewCount ?? 0) > 0 {
+                            if index == current {
+                                Image(systemName: "play.fill").font(.ui(.caption)).foregroundStyle(.tint)
+                                    .accessibilityLabel("You are here")
+                            } else if (track.viewCount ?? 0) > 0 {
                                 Image(systemName: "checkmark").font(.ui(.caption)).foregroundStyle(.secondary)
                             }
                             Text(TimeFormat.clock(track.seconds))
@@ -440,7 +447,7 @@ struct BookDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if index < shown.count - 1 { Divider() }
+                    if position < shown.count - 1 { Divider() }
                 }
                 if tracks.count > 6 {
                     Button(showAllTracks ? "Show Less" : "Show All \(tracks.count)") {
@@ -451,6 +458,20 @@ struct BookDetailView: View {
                 }
             }
         }
+    }
+
+    /// The file the listener is in (live while playing, otherwise from the saved position).
+    private func currentFileIndex(_ book: Book) -> Int? {
+        if player.book?.id == book.id { return player.currentTrackIndex }
+        let fraction = model.progressFraction(book)
+        guard fraction > 0, fraction < 0.995 else { return nil }
+        let position = fraction * tracks.reduce(0) { $0 + $1.seconds }
+        var start = 0.0
+        for (index, track) in tracks.enumerated() {
+            start += track.seconds
+            if position < start { return index }
+        }
+        return nil
     }
 
     private func play(_ book: Book, trackIndex: Int) async {

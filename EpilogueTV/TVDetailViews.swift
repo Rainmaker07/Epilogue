@@ -402,9 +402,9 @@ struct TVAlbumDetail: View {
                 Text(album.title).font(.display(size: 64, .bold)).lineLimit(3)
                 Text(summary).font(.ui(.title3)).foregroundStyle(.white.opacity(0.7))
                 HStack(spacing: 24) {
-                    Button { play(tracks, from: 0) } label: { Label("Play", systemImage: "play.fill") }
+                    Button { play(tracks, from: 0, shuffled: false) } label: { Label("Play", systemImage: "play.fill") }
                         .buttonStyle(TVPillStyle(selected: true))
-                    Button { play(tracks.shuffled(), from: 0) } label: { Label("Shuffle", systemImage: "shuffle") }
+                    Button { play(tracks, from: Int.random(in: tracks.indices), shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .buttonStyle(TVPillStyle())
                     Button { toggleLike() } label: { Image(systemName: isLiked ? "heart.fill" : "heart") }
                         .buttonStyle(TVRoundStyle(size: 76))
@@ -453,7 +453,7 @@ struct TVAlbumDetail: View {
         }
     }
 
-    private func play(_ list: [PlexMetadata], from index: Int) {
+    private func play(_ list: [PlexMetadata], from index: Int, shuffled: Bool? = nil) {
         guard let server = model.server else { return }
         let artist = album.parentTitle ?? ""
         let items = list.compactMap { track -> TVPlayItem? in
@@ -461,7 +461,7 @@ struct TVAlbumDetail: View {
             item?.album = album.title
             return item
         }
-        player.start(items, at: index, server: server)
+        player.start(items, at: index, server: server, shuffled: shuffled)
     }
 }
 
@@ -523,9 +523,9 @@ struct TVArtistDetail: View {
                 Text(artist.title).font(.display(size: 64, .bold)).lineLimit(3)
                 Text(counts).font(.ui(.title3)).foregroundStyle(.white.opacity(0.7))
                 HStack(spacing: 24) {
-                    Button { play(songs) } label: { Label("Play", systemImage: "play.fill") }
+                    Button { play(songs, shuffled: false) } label: { Label("Play", systemImage: "play.fill") }
                         .buttonStyle(TVPillStyle(selected: true))
-                    Button { play(songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
+                    Button { play(songs, shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .buttonStyle(TVPillStyle())
                 }
                 .disabled(songs.isEmpty)
@@ -535,11 +535,13 @@ struct TVArtistDetail: View {
         }
     }
 
-    private func play(_ list: [PlexMetadata]) {
+    private func play(_ list: [PlexMetadata], shuffled: Bool) {
         guard let server = model.server else { return }
-        let items = list.prefix(300).compactMap { TVPlayer.songItem($0, server: server) }
+        // At most 300 at a time; shuffling picks them from all the songs.
+        let chosen = shuffled && list.count > 300 ? list.indices.shuffled().prefix(300).sorted().map { list[$0] } : list
+        let items = chosen.prefix(300).compactMap { TVPlayer.songItem($0, server: server) }
         guard !items.isEmpty else { return }
-        player.start(items, at: 0, server: server)
+        player.start(items, at: shuffled ? Int.random(in: items.indices) : 0, server: server, shuffled: shuffled)
     }
 }
 
@@ -715,10 +717,10 @@ struct TVPlaylistDetail: View {
                 Text(title).font(.display(size: 64, .bold)).lineLimit(3)
                 Text(summary).font(.ui(.title3)).foregroundStyle(.white.opacity(0.7))
                 HStack(spacing: 24) {
-                    Button { play(songs, from: 0) } label: { Label("Play", systemImage: "play.fill") }
+                    Button { play(songs, from: 0, shuffled: false) } label: { Label("Play", systemImage: "play.fill") }
                         .buttonStyle(TVPillStyle(selected: true))
                         .disabled(songs.isEmpty)
-                    Button { play(songs.shuffled(), from: 0) } label: { Label("Shuffle", systemImage: "shuffle") }
+                    Button { play(songs, from: Int.random(in: songs.indices), shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .buttonStyle(TVPillStyle())
                         .disabled(songs.isEmpty)
                     Button {
@@ -806,15 +808,19 @@ struct TVPlaylistDetail: View {
         }
     }
 
-    private func play(_ list: [PlexMetadata], from index: Int) {
-        guard let server = model.server else { return }
-        // At most 300 songs at a time, starting with the chosen one.
+    private func play(_ list: [PlexMetadata], from index: Int, shuffled: Bool? = nil) {
+        guard let server = model.server, list.indices.contains(index) else { return }
+        // At most 300 songs at a time, starting with the chosen one; shuffling picks them from the whole list.
         let first = list.count > 300 ? index : 0
-        let window = Array(list.dropFirst(first).prefix(300))
+        var window = Array(list.dropFirst(first).prefix(300))
+        if shuffled == true, list.count > 300 {
+            let others = list.indices.filter { $0 != index }.shuffled().prefix(299)
+            window = (others + [index]).sorted().map { list[$0] }
+        }
         let playable = window.filter { $0.part != nil }
         let items = playable.compactMap { TVPlayer.songItem($0, server: server) }
-        guard !items.isEmpty, list.indices.contains(index) else { return }
+        guard !items.isEmpty else { return }
         let start = playable.firstIndex { $0.ratingKey == list[index].ratingKey } ?? 0
-        player.start(items, at: start, server: server)
+        player.start(items, at: min(start, items.count - 1), server: server, shuffled: shuffled)
     }
 }

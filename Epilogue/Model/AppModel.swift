@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import Observation
 import UIKit
@@ -111,8 +112,10 @@ final class AppModel {
         Task { await music.loadCached() }
         if isOnline { await reconnectIfNeeded() }
         // Learns which addresses are Plex's relay, and leaves it if there's a direct way by now.
+        // (On an address already known as the relay, the reconnect above has done all of that.)
         Task {
-            guard isOnline, (try? await PlexTV.servers(token: accountToken)) != nil,
+            guard isOnline, !PlexRelay.isRelay(server?.baseURL),
+                  (try? await PlexTV.servers(token: accountToken)) != nil,
                   PlexRelay.isRelay(server?.baseURL) else { return }
             await reconnectIfNeeded()
         }
@@ -283,9 +286,7 @@ final class AppModel {
     /// Connects to the current server at this address and remembers it. Returns what went wrong, or nil.
     func useAddress(_ url: URL) async -> String? {
         guard let current = server else { return "Choose a server first." }
-        guard let found = await PlexServer.identity(url, timeout: 8) else { return "Nothing answered at that address." }
-        guard found == current.machineIdentifier else { return "A different server answers there. Choose it in the list of servers instead." }
-        guard await PlexServer.isReachable(url, token: current.token, timeout: 8) else { return "The server there didn't accept your account." }
+        if let problem = await PlexFinder.problem(with: url, for: current) { return problem }
         guard server?.machineIdentifier == current.machineIdentifier else { return nil }
         if !savedAddresses.contains(url) {
             defaults.set(savedAddresses.map(\.absoluteString) + [url.absoluteString], forKey: addressKey(current))
@@ -299,25 +300,9 @@ final class AppModel {
 
     private func findServer() async {
         guard let current = server, let accountToken else { return }
-        // The relay answers from anywhere, so it counts only when nothing direct does: look again each time.
-        if !PlexRelay.isRelay(current.baseURL),
-           await PlexServer.isReachable(current.baseURL, token: current.token, timeout: 3) { return }
-        for url in savedAddresses where url != current.baseURL {
-            guard await PlexServer.identity(url, timeout: 2) == current.machineIdentifier,
-                  server?.machineIdentifier == current.machineIdentifier else { continue }
-            var updated = current
-            updated.baseURL = url
-            save(server: updated)
-            return
-        }
-        guard let resources = try? await PlexTV.servers(token: accountToken),
-              let resource = resources.first(where: { $0.clientIdentifier == current.machineIdentifier }),
-              let url = await PlexTV.bestConnection(for: resource, fallbackToken: accountToken) else { return }
-        var updated = current
-        updated.baseURL = url
-        updated.token = resource.accessToken ?? current.token
-        // Signed out, switched, or nothing new: leave things as they are.
-        guard updated != current, server?.machineIdentifier == current.machineIdentifier else { return }
+        guard case .moved(let updated) = await PlexFinder.find(current, saved: savedAddresses, accountToken: accountToken),
+              // Signed out or switched in the meantime: leave things as they are.
+              server?.machineIdentifier == current.machineIdentifier else { return }
         save(server: updated)
     }
 
@@ -408,6 +393,8 @@ final class AppModel {
         }
         rebuildBooks()
         updateWidgets()
+        // Siri learns the names it can be asked to play.
+        EpilogueShortcuts.updateAppShortcutParameters()
     }
 
     @ObservationIgnored private var lastRefresh = Date.distantPast

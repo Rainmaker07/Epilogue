@@ -61,7 +61,14 @@ final class DownloadManager {
     private(set) var entries: [String: Entry] { didSet { indexTracks() } }
     /// Track to file name for everything downloaded, so song lists don't search every download for each row.
     @ObservationIgnored private var trackFiles: [String: String] = [:]
-    private(set) var active: [String: Double] = [:]
+    private(set) var active: [String: Double] = [:] {
+        didSet {
+            let keys = Set(active.keys)
+            if keys != downloadingKeys { downloadingKeys = keys }
+        }
+    }
+    /// Which downloads are running, without how far they are: lists that only need this don't redraw with every step.
+    private(set) var downloadingKeys: Set<String> = []
     private(set) var failures: [String: String] = [:]
     private var jobs: [String: Job]
     /// For the indicator: what finished since the app started (newest first), failures not looked at yet,
@@ -91,6 +98,7 @@ final class DownloadManager {
         for (key, job) in jobs {
             if job.failed { failures[key] = "The download was interrupted." } else { active[key] = progress(of: key) }
         }
+        downloadingKeys = Set(active.keys)
     }
 
     private func indexTracks() {
@@ -125,7 +133,7 @@ final class DownloadManager {
     /// How far a download has got, in words.
     func progressText(_ key: String) -> String {
         let done = active[key] ?? 0
-        if done <= 0 { return "Waiting" }
+        if done <= 0 { return !allowsCellular && NetworkMonitor.isExpensiveNow ? "Waiting for Wi-Fi" : "Waiting" }
         let percent = "\(Int(done * 100))%"
         guard let job = jobs[key], job.files.count > 1 else { return percent }
         return "\(job.files.filter { $0.bytes != nil }.count) of \(job.files.count) files · \(percent)"
@@ -161,6 +169,7 @@ final class DownloadManager {
 
     /// Cheaper than `state`, and screens that use it don't redraw with every bit of download progress.
     func isDownloaded(_ key: String) -> Bool { entries[key]?.completed == true }
+    func isDownloading(_ key: String) -> Bool { downloadingKeys.contains(key) }
 
     func isDownloaded(track id: String) -> Bool {
         _ = entries     // keeps views following it
@@ -269,17 +278,47 @@ final class DownloadManager {
             }
             tasks[id] = task
         }
+        sortByServer()
         for key in jobs.keys { enqueue(key) }
         measureLeftovers()
     }
 
     /// The server has another address: what's still waiting to start would go to the old one.
     func serverMoved() {
+        sortByServer()
         for (key, job) in jobs where !job.failed {
             for file in job.files where file.bytes == nil {
                 let id = taskID(key, file.track)
                 guard let task = tasks[id], task.countOfBytesReceived == 0 else { continue }
                 tasks[id] = nil
+                task.cancel()
+            }
+            enqueue(key)
+        }
+    }
+
+    /// Downloads from another server wait out of sight until it's chosen again.
+    private func sortByServer() {
+        guard let machine = server?()?.machineIdentifier else { return }
+        for (key, job) in jobs where !job.failed {
+            if job.machine != machine {
+                active[key] = nil
+                stopTasks(of: key)
+            } else if active[key] == nil {
+                active[key] = progress(of: key)
+            }
+        }
+    }
+
+    /// "Download over cellular" was switched: what's queued has to follow.
+    func cellularSettingChanged() {
+        for (key, job) in jobs where !job.failed {
+            for file in job.files where file.bytes == nil {
+                let id = taskID(key, file.track)
+                // Switched on: only what hasn't started needs a new request. Switched off: all of it.
+                guard let task = tasks[id], !allowsCellular || task.countOfBytesReceived == 0 else { continue }
+                tasks[id] = nil
+                fractions[id] = nil
                 task.cancel()
             }
             enqueue(key)
@@ -353,6 +392,8 @@ final class DownloadManager {
         // Cancelled on purpose, or replaced by a newer try.
         guard let error, let (key, _) = split(id), let job = jobs[key], !job.failed,
               tasks[id] == nil || tasks[id] === task else { return }
+        // Stopped because another server was chosen.
+        if let machine = server?()?.machineIdentifier, job.machine != machine { return }
         tasks[id] = nil
         fractions[id] = nil
         attempts[id, default: 0] += 1

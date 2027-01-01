@@ -224,8 +224,24 @@ final class EQTapContext {
     private var filters = [Biquad](repeating: Biquad(), count: 10)
     private var states: [[BiquadState]] = Array(repeating: [BiquadState](repeating: BiquadState(), count: 10), count: 8)
     private var meterStates = [BiquadState](repeating: BiquadState(), count: 10)
+    /// Turned down a little while a band is boosted, to leave room for it.
+    private var preamp: Float = 1
+    private var boosting = false
+
+    /// Half of the biggest boost, in decibels, taken off the whole signal.
+    static func preamp(for gains: [Float]) -> Float { powf(10, -max(0, gains.max() ?? 0) / 40) }
+
+    /// Unchanged up to nine tenths of full volume, then bent so it never goes past it.
+    static func limited(_ x: Float) -> Float {
+        let size = abs(x)
+        guard size > 0.9 else { return x }
+        return (x < 0 ? -1 : 1) * (0.9 + 0.1 * tanhf((size - 0.9) / 0.1))
+    }
 
     private func updateFilters(_ gains: [Float]) {
+        let boost = max(0, gains.max() ?? 0)
+        boosting = boost > 0.05
+        preamp = Self.preamp(for: gains)
         for band in 0..<10 {
             let gain = gains[band]
             // A band close to the file's upper frequency limit can't be filtered cleanly (it would turn into noise).
@@ -295,6 +311,12 @@ final class EQTapContext {
                         data[index] = y
                     }
                     states[stateIndex][band] = s
+                }
+                guard boosting else { continue }
+                // Peaks that would still go over full volume are rounded off instead of clipped.
+                for i in 0..<count {
+                    let index = i * channels + channel
+                    data[index] = Self.limited(data[index] * preamp)
                 }
             }
         }

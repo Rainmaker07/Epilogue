@@ -4,6 +4,7 @@ import SwiftUI
 struct TVSettingsTab: View {
     @Environment(TVModel.self) private var model
     @Environment(TVPlayer.self) private var player
+    @State private var confirmSignOut = false
 
     var body: some View {
         NavigationStack {
@@ -24,15 +25,20 @@ struct TVSettingsTab: View {
                     Button("Refresh Library") { Task { await model.refresh() } }
                 }
                 Section {
-                    Button("Sign Out", role: .destructive) {
-                        player.stop()
-                        model.signOut()
-                    }
+                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
                 } footer: {
                     Text("Epilogue for Apple TV streams from your Plex server. Your progress is shared with the iPhone app through Plex.")
                 }
             }
             .navigationTitle("Settings")
+            .confirmationDialog("Sign out of Plex?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign Out", role: .destructive) {
+                    player.stop()
+                    model.signOut()
+                }
+            } message: {
+                Text("You'll need a new code from plex.tv/link to sign in again.")
+            }
         }
     }
 }
@@ -42,6 +48,15 @@ struct TVBookSettings: View {
     @AppStorage(VoiceTap.boostKey) private var voiceBoost = false
     @AppStorage(VoiceTap.silenceKey) private var skipSilence = false
     @AppStorage(TVPlayer.playNextKey) private var playNext = false
+    @AppStorage(TVPlayer.skipBackKey) private var skipBack = 15.0
+    @AppStorage(TVPlayer.skipForwardKey) private var skipForward = 30.0
+    @AppStorage(TVPlayer.smartRewindKey) private var smartRewind = true
+
+    private func interval(_ title: String, _ value: Binding<Double>) -> some View {
+        Picker(title, selection: value) {
+            ForEach([5.0, 10, 15, 30, 45, 60, 75, 90], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+        }
+    }
 
     var body: some View {
         List {
@@ -53,11 +68,24 @@ struct TVBookSettings: View {
             } footer: {
                 Text("Voice boost makes soft narrators louder. Skip silences hurries through long pauses.")
             }
+            Section("Skipping") {
+                interval("Skip back", $skipBack)
+                interval("Skip forward", $skipForward)
+            }
+            Section {
+                Toggle("Smart rewind", isOn: $smartRewind)
+            } header: {
+                Text("Resuming")
+            } footer: {
+                Text("Goes back a few seconds when you resume after a pause, more the longer you've been away.")
+            }
             Section("When a book ends") {
                 Toggle("Play next in series", isOn: $playNext)
             }
         }
         .navigationTitle("Audiobooks")
+        .onChange(of: skipBack) { player.skipLengthsChanged() }
+        .onChange(of: skipForward) { player.skipLengthsChanged() }
         .onChange(of: voiceBoost) { player.voiceSettingsChanged() }
         .onChange(of: skipSilence) { player.voiceSettingsChanged() }
     }

@@ -2,8 +2,8 @@ import Charts
 import SwiftUI
 
 struct StatsView: View {
-    /// Opened from the music settings: show music first.
-    var startsWithMusic = false
+    /// Which side to show first, when opened from one of the two. nil: the tab used last.
+    var startsWithMusic: Bool?
     @State private var choseStart = false
     @Environment(AppModel.self) private var model
     @AppStorage("stats.music") private var music = false
@@ -72,7 +72,7 @@ struct StatsView: View {
         .navigationTitle("Listening Stats")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if startsWithMusic, !choseStart { music = true }
+            if let startsWithMusic, !choseStart { music = startsWithMusic }
             choseStart = true
         }
         .withRoutes()
@@ -296,10 +296,11 @@ struct GoalsEditor: View {
 // MARK: - A year
 
 extension AppModel {
-    /// Books finished in a year, the latest first. (Plex and Epilogue keep when a book was last played, so that day counts.)
+    /// Books finished in a year, the latest first. (The day it was first finished on your devices; otherwise the day it was last played.)
     func finishedBooks(in year: Int) -> [Book] {
         finishedBooks.filter { book in
-            lastPlayed(book).map { Calendar.current.component(.year, from: $0) == year } ?? false
+            (progress.record(for: key(book.id))?.finishedOn ?? lastPlayed(book))
+                .map { Calendar.current.component(.year, from: $0) == year } ?? false
         }
     }
 }
@@ -417,7 +418,7 @@ struct StatsPill: View {
         .accessibilityLabel("Listening stats")
         .sheet(isPresented: $showStats) {
             NavigationStack {
-                StatsView()
+                StatsView(startsWithMusic: model.mode == .music)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { showStats = false } }
                     }

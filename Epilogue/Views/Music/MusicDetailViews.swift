@@ -191,7 +191,14 @@ struct ArtistDetailView: View {
     }
 
     private func playAll(shuffled: Bool) async {
-        guard let server = model.server, let leaves = try? await server.cachedAllLeaves(artistID) else { return }
+        guard let server = model.server else { return }
+        var leaves = (try? await server.cachedAllLeaves(artistID)) ?? []
+        // The list of all songs may have them even when this artist's own couldn't be fetched.
+        if leaves.isEmpty { leaves = model.music.tracks.filter { $0.grandparentRatingKey == artistID } }
+        guard !leaves.isEmpty else {
+            model.errorMessage = "Couldn't load this artist's songs. Check the connection and try again."
+            return
+        }
         // Album after album, in the order shown here; within an album by disc and number.
         let albumIDs = model.music.albums(by: artistID).map(\.ratingKey)
         let byAlbum = Dictionary(grouping: leaves, by: { $0.parentRatingKey ?? "" })

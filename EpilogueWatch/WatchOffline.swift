@@ -51,6 +51,28 @@ final class WatchLibrary {
         startMissing(of: book)
     }
 
+    /// Tries a stopped download again with the server's current addresses. The files that arrived stay.
+    func restart(_ fresh: WatchDownload) {
+        guard let index = books.firstIndex(where: { $0.id == fresh.id }) else { add(fresh); return }
+        let old = books[index]
+        var book = fresh
+        for i in book.files.indices {
+            if let here = old.files.first(where: { $0.id == book.files[i].id && $0.isHere }) { book.files[i] = here }
+        }
+        for file in old.files where !book.files.contains(where: { $0.name == file.name }) {
+            try? FileManager.default.removeItem(at: Self.url(file))
+        }
+        book.position = old.position
+        book.positionDate = old.positionDate
+        book.rate = old.rate
+        transfer.cancel(prefix: book.id + "|")
+        for file in book.files { fractions["\(book.id)|\(file.id)"] = nil }
+        books[index] = book
+        save()
+        failed.remove(book.id)
+        startMissing(of: book)
+    }
+
     private func startMissing(of book: WatchDownload) {
         for file in book.files where !file.isHere {
             if let url = URL(string: file.url) { transfer.start(url, id: "\(book.id)|\(file.id)") }
@@ -248,6 +270,12 @@ final class WatchOfflinePlayer {
         _ = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
             MainActor.assumeIsolated { if began { self?.pause() } }
+        }
+        // Headphones pulled out or switched off: the sound stops, and so should the player.
+        _ = center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            MainActor.assumeIsolated { self?.pause() }
         }
         let commands = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (WatchOfflinePlayer) -> Void) {
@@ -513,12 +541,11 @@ struct WatchOfflineView: View {
         asking = book.id
         Task {
             defer { asking = nil }
-            guard let fresh = await model.ask(.download(bookID: book.id))?.download else {
+            guard let reply = await model.ask(.download(bookID: book.id)) else {
                 model.problem = "Your iPhone isn't reachable. It's only needed to start a download."
                 return
             }
-            library.remove(book.id)
-            library.add(fresh)
+            if let fresh = reply.download { library.restart(fresh) } else { model.problem = reply.error ?? "Couldn't get this book." }
         }
     }
 

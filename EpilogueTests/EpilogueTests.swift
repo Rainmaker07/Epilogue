@@ -59,6 +59,17 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(store.record(for: key)?.position, 300)
     }
 
+    func testListeningAgainKeepsTheDayABookWasFinished() {
+        let store = ProgressStore()
+        let key = "test:\(UUID().uuidString)"
+        defer { store.remove(key) }
+        let finished = Date(timeIntervalSince1970: 1000)
+        store.update(key, position: 1000, duration: 1000, finished: true, date: finished)
+        store.update(key, position: 20, duration: 1000, date: Date(timeIntervalSince1970: 5000))
+        store.update(key, position: 1000, duration: 1000, finished: true, date: Date(timeIntervalSince1970: 9000))
+        XCTAssertEqual(store.record(for: key)?.finishedOn, finished)
+    }
+
     func testOnlyTheNewestPositionOfABookIsReported() {
         func progress(_ id: String, _ book: String) -> PlexReport { PlexReport(kind: .progress, machine: "m", id: id, book: book) }
         let finished = PlexReport(kind: .finished, machine: "m", id: "1", book: "a")
@@ -96,6 +107,32 @@ final class ChapterTests: XCTestCase {
         XCTAssertEqual(chapters.last?.end, 700)
     }
 
+    /// The other kind of chapter list: a hidden text track pointing at titles stored in the file.
+    func testChapterTitlesFromATextTrack() async throws {
+        let titles = ["Opening", "Two", "Far away"].map { title -> [UInt8] in bytes(UInt16(title.utf8.count)) + Array(title.utf8) }
+        func list(_ values: [Int]) -> [UInt8] { values.flatMap { bytes(UInt32($0)) } }
+        let ftyp = box("ftyp", Array("M4B 0000".utf8))
+        // Two titles next to each other, and a third a long way further on.
+        let gap = [UInt8](repeating: 0, count: 100_000)
+        let mdat = box("mdat", titles[0] + titles[1] + gap + titles[2])
+        let first = ftyp.count + 8
+        let third = first + titles[0].count + titles[1].count + gap.count
+        let audio = box("trak", box("tkhd", list([0, 0, 0, 1, 0, 0])) + box("tref", box("chap", list([2]))))
+        let stbl = box("stbl", box("stts", list([0, 1, 3, 60_000])) +
+                       box("stsz", list([0, 0, 3] + titles.map(\.count))) +
+                       box("stsc", list([0, 2, 1, 2, 1, 2, 1, 1])) +
+                       box("stco", list([0, 2, first, third])))
+        let text = box("trak", box("tkhd", list([0, 0, 0, 2, 0, 0])) +
+                       box("mdia", box("mdhd", list([0, 0, 0, 1000, 180_000])) + box("minf", stbl)))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4b")
+        try Data(ftyp + mdat + box("moov", audio + text)).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let chapters = await MP4Chapters.read(url: url)
+        XCTAssertEqual(chapters.map(\.title), ["Opening", "Two", "Far away"])
+        XCTAssertEqual(chapters.map(\.start), [0, 60, 120])
+    }
+
     func testAFileWithoutChapters() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4b")
         try Data(box("ftyp", [0, 0, 0, 0])).write(to: url)
@@ -130,6 +167,25 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(VoiceBooster.gain(for: 0.9), 1, accuracy: 0.01)
         XCTAssertEqual(VoiceBooster.gain(for: 0.001), 1)
         XCTAssertLessThanOrEqual(VoiceBooster.limit(5), 1)
+    }
+
+    func testALongListFitsInAMessageToTheWatch() throws {
+        let files = (0..<900).map { WatchDownload.File(id: "\($0)", url: "https://example.invalid/library/parts/\($0)/file.mp3?token=abcdef", name: "book-\($0).mp3", duration: 100) }
+        let book = WatchDownload(
+            id: "b", machine: "m", title: "", author: "", cover: nil, duration: 90_000, position: 0, positionDate: Date(), files: files,
+            chapters: [], skipBack: 15, skipForward: 30, rate: 1
+        )
+        let data = try XCTUnwrap(WatchCoder.encode(book))
+        XCTAssertLessThan(data.count, 60_000)
+        XCTAssertEqual(WatchCoder.decode(WatchDownload.self, data), book)
+    }
+
+    func testEqualizerBoostNeverClips() {
+        XCTAssertEqual(EQTapContext.preamp(for: [0, -6]), 1)
+        XCTAssertEqual(EQTapContext.preamp(for: [12, 0]), 0.501, accuracy: 0.001)
+        XCTAssertEqual(EQTapContext.limited(0.5), 0.5)
+        XCTAssertLessThanOrEqual(EQTapContext.limited(3), 1)
+        XCTAssertGreaterThanOrEqual(EQTapContext.limited(-3), -1)
     }
 
     func testPlacesInABookOnTheWatch() {

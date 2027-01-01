@@ -98,6 +98,7 @@ final class TVPlayer {
     /// The queue played to its very end.
     @ObservationIgnored private var atEnd = false
     @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var pausedAt: Date?
     @ObservationIgnored private var artworkThumb: String?
     /// The file the current chapter list was read from.
     @ObservationIgnored private var chapterItemID: String?
@@ -114,6 +115,19 @@ final class TVPlayer {
         set { UserDefaults.standard.set(newValue, forKey: bookRatesKey) }
     }
     static let playNextKey = "tv.playNext"
+    static let skipBackKey = "tv.skipBack"
+    static let skipForwardKey = "tv.skipForward"
+    static let smartRewindKey = "tv.smartRewind"
+    private static let shuffleKey = "tv.shuffle"
+    private static let repeatKey = "tv.repeat"
+    static var skipBack: Double {
+        let value = UserDefaults.standard.double(forKey: skipBackKey)
+        return value > 0 ? value : 15
+    }
+    static var skipForward: Double {
+        let value = UserDefaults.standard.double(forKey: skipForwardKey)
+        return value > 0 ? value : 30
+    }
     static var levelingEnabled: Bool { UserDefaults.standard.object(forKey: "tv.leveling") as? Bool ?? true }
 
     @ObservationIgnored private var player = AVPlayer()
@@ -230,7 +244,10 @@ final class TVPlayer {
         // Already started before: carry on where it was left.
         let started = ordered.filter { $0.part != nil && ($0.viewOffset ?? 0) > 0 }
             .max { ($0.lastViewedAt ?? 0) < ($1.lastViewedAt ?? 0) }
-        let index = started.flatMap { track in items.firstIndex { $0.id == track.ratingKey } } ?? 0
+        // Nothing part-way through: the first file not heard yet, as on the book's page.
+        let unheard = ordered.firstIndex { ($0.viewCount ?? 0) == 0 } ?? 0
+        let index = started.flatMap { track in items.firstIndex { $0.id == track.ratingKey } }
+            ?? min(unheard, items.count - 1)
         let offset = started.map { TimeInterval($0.viewOffset ?? 0) / 1000 } ?? 0
         let timer = sleepDeadline
         let onScreen = showsNowPlaying
@@ -258,7 +275,8 @@ final class TVPlayer {
 
     // MARK: Starting
 
-    func start(_ items: [TVPlayItem], at index: Int, offset: TimeInterval = 0, server: PlexServer) {
+    /// `shuffled` nil keeps shuffle as it was last left; books are never shuffled by it.
+    func start(_ items: [TVPlayItem], at index: Int, offset: TimeInterval = 0, server: PlexServer, shuffled: Bool? = nil) {
         guard items.indices.contains(index) else { return }
         // Picking another chapter of the open book from its page is a jump too.
         let origin = items[index].bookID != nil && items[index].bookID == currentBookID && !atEnd ? bookPosition : nil
@@ -269,6 +287,21 @@ final class TVPlayer {
         self.items = items
         originalItems = items
         shuffle = false
+        var first = index
+        if items[index].isBook {
+            repeatMode = .off
+        } else {
+            let defaults = UserDefaults.standard
+            if let shuffled { defaults.set(shuffled, forKey: Self.shuffleKey) }
+            repeatMode = RepeatMode(rawValue: defaults.string(forKey: Self.repeatKey) ?? "") ?? .off
+            if defaults.bool(forKey: Self.shuffleKey) {
+                var rest = items
+                let chosen = rest.remove(at: index)
+                self.items = [chosen] + rest.shuffled()
+                first = 0
+                shuffle = true
+            }
+        }
         failureCount = 0
         skipMimeHint = false
         errorMessage = nil
@@ -285,7 +318,7 @@ final class TVPlayer {
         }
         jumpClear?.cancel()
         jumpOrigin = nil
-        load(index, offset: offset)
+        load(first, offset: offset)
         if let origin { rememberJump(from: origin, to: items[index].bookStart + offset) }
         showsNowPlaying = true
     }
@@ -380,6 +413,7 @@ final class TVPlayer {
         itemStarted = false
         needsReload = false
         atEnd = false
+        pausedAt = nil
         if ready == nil { player.replaceCurrentItem(with: playerItem) }
         attachSound(to: playerItem, isBook: item.isBook)
         if !sameItem { chapters = []; chapterItemID = item.id }
@@ -504,6 +538,15 @@ final class TVPlayer {
     /// The account was signed out.
     func forgetReports() { reports.clear() }
 
+    /// Marked by hand on a book's page. It goes through the same queue as the player's own reports, so they
+    /// arrive in order and nothing is lost while the server is away.
+    func mark(_ book: String, finished: Bool) {
+        guard let server else { return }
+        reports.add(PlexReport(kind: finished ? .finished : .unfinished, machine: server.machineIdentifier, id: book, book: book))
+    }
+
+    func isDelivered(_ book: String) -> Bool { reports.isDelivered(book: book) }
+
     /// The same server now has another address: use it for everything still to come.
     func adopt(_ newServer: PlexServer) {
         // Another server, with nothing open: waiting reports for it can go now.
@@ -611,6 +654,14 @@ final class TVPlayer {
             load(index, offset: position)
             return
         }
+        // Back a little after a pause in a book, more the longer it was.
+        if let pausedAt, current?.isBook == true,
+           UserDefaults.standard.object(forKey: Self.smartRewindKey) as? Bool ?? true {
+            let gap = Date().timeIntervalSince(pausedAt)
+            let rewind: TimeInterval = gap > 3600 ? 30 : gap > 600 ? 20 : gap > 60 ? 10 : gap > 10 ? 3 : 0
+            if rewind > 0 { seek(to: position - rewind, isJump: false) }
+        }
+        pausedAt = nil
         player.playImmediately(atRate: rate)
         isPlaying = true
         updateNowPlaying()
@@ -618,6 +669,7 @@ final class TVPlayer {
     }
 
     func pause() {
+        if isPlaying { pausedAt = Date() }
         resumeAfterInterruption = false
         finishFade()
         idle.pause()
@@ -795,6 +847,7 @@ final class TVPlayer {
     func toggleShuffle() {
         guard let now = current else { return }
         shuffle.toggle()
+        UserDefaults.standard.set(shuffle, forKey: Self.shuffleKey)
         dropUpcoming()
         if shuffle {
             var rest = items
@@ -809,6 +862,7 @@ final class TVPlayer {
 
     func cycleRepeat() {
         repeatMode = repeatMode.next
+        UserDefaults.standard.set(repeatMode.rawValue, forKey: Self.repeatKey)
         dropUpcoming()
     }
 
@@ -982,6 +1036,12 @@ final class TVPlayer {
         }
     }
 
+    func skipLengthsChanged() {
+        let center = MPRemoteCommandCenter.shared()
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: Self.skipForward)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: Self.skipBack)]
+    }
+
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         func handle(_ command: MPRemoteCommand, _ action: @escaping @MainActor (TVPlayer) -> Void) {
@@ -996,10 +1056,9 @@ final class TVPlayer {
         handle(center.togglePlayPauseCommand) { $0.togglePlayPause() }
         handle(center.nextTrackCommand) { $0.next() }
         handle(center.previousTrackCommand) { $0.previous() }
-        center.skipForwardCommand.preferredIntervals = [30]
-        center.skipBackwardCommand.preferredIntervals = [15]
-        handle(center.skipForwardCommand) { $0.skip(by: 30) }
-        handle(center.skipBackwardCommand) { $0.skip(by: -15) }
+        skipLengthsChanged()
+        handle(center.skipForwardCommand) { $0.skip(by: TVPlayer.skipForward) }
+        handle(center.skipBackwardCommand) { $0.skip(by: -TVPlayer.skipBack) }
         center.changePlaybackPositionCommand.isEnabled = true
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }

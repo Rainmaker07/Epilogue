@@ -122,10 +122,10 @@ struct TVStatCard: View {
 }
 
 extension TVModel {
-    /// Books finished in a year. Plex keeps when a book was last played, so that day counts.
+    /// Books finished in a year, by the day this Apple TV first saw them finished (or Plex's last-played day).
     func booksFinished(in year: Int) -> [PlexMetadata] {
         finishedBooks.filter { book in
-            book.lastViewedAt.map { Calendar.current.component(.year, from: Date(timeIntervalSince1970: TimeInterval($0))) == year } ?? false
+            finishedOn(book).map { Calendar.current.component(.year, from: $0) == year } ?? false
         }
     }
 }

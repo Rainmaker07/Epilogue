@@ -9,7 +9,7 @@ struct AlbumTile: View {
             CoverView(url: model.imageURL(album.thumb, size: 400), title: album.title)
                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title).font(.ui(.subheadline, .semibold)).lineLimit(1)
+                LongTitle(text: album.title).font(.ui(.subheadline, .semibold))
                 Text(album.parentTitle ?? "").font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -49,7 +49,7 @@ struct AlbumGrid: View {
     let albums: [PlexMetadata]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18)], spacing: 24) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18, alignment: .top)], spacing: 24) {
             ForEach(albums, id: \.ratingKey) { album in
                 NavigationLink(value: MusicRoute.album(album.ratingKey)) { AlbumTile(album: album) }
                     .buttonStyle(.plain)
@@ -161,7 +161,7 @@ struct TrackRow: View {
             if model.downloads.isDownloaded(track: track.id) {
                 Image(systemName: "arrow.down.circle.fill").font(.ui(.caption)).foregroundStyle(.secondary)
                     .accessibilityLabel("Downloaded")
-            } else if case .downloading = model.downloads.state(for: model.music.songKey(track.id)) {
+            } else if model.downloads.isDownloading(model.music.songKey(track.id)) {
                 ProgressView().controlSize(.small)
                     .accessibilityLabel("Downloading")
             }
@@ -184,18 +184,15 @@ struct TrackMenu: ViewModifier {
     /// Download this one song, or take its own download away again.
     @ViewBuilder private var downloadItem: some View {
         let key = model.music.songKey(track.id)
-        switch model.downloads.state(for: key) {
-        case .downloaded:
+        if model.downloads.isDownloading(key) {
+            Button { model.downloads.cancel(key) } label: { Label("Cancel Download", systemImage: "xmark.circle") }
+        } else if model.downloads.isDownloaded(key) {
             Button(role: .destructive) { model.downloads.remove(key) } label: {
                 Label("Remove Download", systemImage: "trash")
             }
-        case .downloading:
-            Button { model.downloads.cancel(key) } label: { Label("Cancel Download", systemImage: "xmark.circle") }
-        case .notDownloaded, .failed:
-            // A song that came with an album or playlist is here already.
-            if !model.downloads.isDownloaded(track: track.id) {
-                Button { download(key) } label: { Label("Download", systemImage: "arrow.down.circle") }
-            }
+        } else if !model.downloads.isDownloaded(track: track.id) {
+            // (A song that came with an album or playlist is here already.)
+            Button { download(key) } label: { Label("Download", systemImage: "arrow.down.circle") }
         }
     }
 

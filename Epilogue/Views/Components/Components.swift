@@ -114,7 +114,7 @@ actor ImagePipeline {
         var iterator = pending.makeIterator()
         await withTaskGroup(of: Void.self) { group in
             func next() {
-                guard NetworkMonitor.isOnlineNow, let url = iterator.next() else { return }
+                guard NetworkMonitor.isOnlineNow, !NetworkMonitor.isExpensiveNow, let url = iterator.next() else { return }
                 group.addTask { await ImagePipeline.shared.fetchToDisk(url) }
             }
             for _ in 0..<6 { next() }
@@ -153,11 +153,17 @@ actor ImagePipeline {
     }
 }
 
+extension EnvironmentValues {
+    /// What stands in for a missing cover: a book, or a note on the music side.
+    @Entry var coverSymbol = "book.closed.fill"
+}
+
 struct CoverView: View {
     let url: URL?
     var title: String = ""
     var cornerRadius: CGFloat = 10
     @State private var image: UIImage?
+    @Environment(\.coverSymbol) private var symbol
 
     var body: some View {
         Color.clear
@@ -194,7 +200,7 @@ struct CoverView: View {
         )
         .overlay {
             VStack(spacing: 6) {
-                Image(systemName: "book.closed.fill")
+                Image(systemName: symbol)
                     .font(.ui(.title2))
                 if !title.isEmpty {
                     Text(title)

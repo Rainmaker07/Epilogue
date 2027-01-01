@@ -87,9 +87,13 @@ private struct DownloadPill: View {
     let open: () -> Void
     @Environment(AppModel.self) private var model
 
-    /// The one furthest along.
+    /// The one shown before stays while it's running, so the pill doesn't jump between titles.
+    @State private var pinned: String?
+
     private var current: String? {
-        model.downloads.active.keys.sorted().max { model.downloads.active[$0] ?? 0 < model.downloads.active[$1] ?? 0 }
+        let active = model.downloads.active
+        if let pinned, (active[pinned] ?? 0) > 0 { return pinned }
+        return active.keys.sorted().max { active[$0] ?? 0 < active[$1] ?? 0 }
     }
 
     var body: some View {
@@ -136,6 +140,7 @@ private struct DownloadPill: View {
         .padding(.trailing, 8)
         .padding(.vertical, 7)
         .glassEffect(.regular, in: Capsule())
+        .onChange(of: current, initial: true) { pinned = current }
     }
 
     private var subtitle: String {

@@ -156,20 +156,48 @@ struct TVMainView: View {
     }
 }
 
+/// Covers already fetched, so browsing back and forth doesn't load them again.
+@MainActor
+private enum TVImages {
+    static let cache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.totalCostLimit = 200_000_000
+        return cache
+    }()
+
+    static func load(_ url: URL) async -> UIImage? {
+        if let image = cache.object(forKey: url as NSURL) { return image }
+        guard let data = try? await PlexHTTP.send(URLRequest(url: url)), let decoded = UIImage(data: data) else { return nil }
+        let image = await decoded.byPreparingForDisplay() ?? decoded
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        cache.setObject(image, forKey: url as NSURL, cost: Int(pixels * 4))
+        return image
+    }
+}
+
 struct TVCover: View {
     let url: URL?
     let title: String
+    @State private var loaded: (url: URL, image: UIImage)?
+
+    private var image: UIImage? {
+        guard let url else { return nil }
+        return TVImages.cache.object(forKey: url as NSURL) ?? (loaded?.url == url ? loaded?.image : nil)
+    }
 
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 ZStack {
                     LinearGradient(colors: [.brown.opacity(0.6), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
                     Text(title).font(.ui(.headline)).multilineTextAlignment(.center).padding()
                 }
             }
+        }
+        .task(id: url) {
+            if let url, let image = await TVImages.load(url) { loaded = (url, image) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }

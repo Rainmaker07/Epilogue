@@ -13,6 +13,8 @@ struct EpilogueTVApp: App {
                 .task {
                     model.onLeaveServer = { [player] in player.stop() }
                     model.onSignOut = { [player] in player.forgetReports() }
+                    model.sendMark = { [player] book, finished in player.mark(book, finished: finished) }
+                    model.isDelivered = { [player] book in player.isDelivered(book) }
                     player.onBookEnded = { [model, player] id in
                         guard UserDefaults.standard.bool(forKey: TVPlayer.playNextKey), let server = model.server,
                               let next = model.nextInSeries(after: id) else { return false }

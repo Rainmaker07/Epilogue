@@ -34,6 +34,7 @@ struct MusicMiniPlayer: View {
             .padding(.horizontal, 14)
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
+            .environment(\.coverSymbol, "music.note")
         }
     }
 }
@@ -57,6 +58,7 @@ struct MusicPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .coverColored(model.imageURL(music.current?.thumb, size: 300))
         .environment(\.colorScheme, .dark)
+        .environment(\.coverSymbol, "music.note")
         .foregroundStyle(.white)
         .onChange(of: music.current == nil) { _, empty in if empty { dismiss() } }
         .sheet(isPresented: $showQueue) { QueueView() }
@@ -190,6 +192,7 @@ struct MusicPlayerView: View {
                 .accessibilityLabel("Equalizer")
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Capsule())
+                sleepMenu
                 AirPlayButton()
                     .frame(width: 56, height: 44)
                     .glassEffect(.regular.interactive(), in: Capsule())
@@ -202,6 +205,27 @@ struct MusicPlayerView: View {
             }
         }
         .font(.ui(.headline))
+    }
+
+    private var sleepMenu: some View {
+        Menu {
+            if let deadline = music.sleepDeadline {
+                Section("Pauses at \(deadline.formatted(date: .omitted, time: .shortened))") {
+                    Button("Turn Off", role: .destructive) { music.pause(after: 0) }
+                }
+            }
+            Section("Sleep Timer") {
+                ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
+                    Button("\(minutes) minutes") { music.pause(after: minutes) }
+                }
+            }
+        } label: {
+            Image(systemName: music.sleepDeadline == nil ? "moon" : "moon.fill").frame(width: 56, height: 44)
+                .glassEffect(.regular.interactive(), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sleep timer")
+        .accessibilityValue(music.sleepDeadline == nil ? "Off" : "On")
     }
 }
 

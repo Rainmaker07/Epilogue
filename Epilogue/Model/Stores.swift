@@ -45,6 +45,8 @@ struct ProgressRecord: Codable, Hashable {
     var duration: TimeInterval
     var updatedAt: Date
     var finished: Bool = false
+    /// When it was first finished; listening again doesn't move it.
+    var finishedOn: Date?
 
     var fraction: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
 }
@@ -125,7 +127,21 @@ final class ProgressStore {
     func record(for key: String) -> ProgressRecord? { records[key] }
 
     func update(_ key: String, position: TimeInterval, duration: TimeInterval, finished: Bool = false, date: Date = Date()) {
-        records[key] = ProgressRecord(position: position, duration: duration, updatedAt: date, finished: finished)
+        let old = records[key]
+        // A record from before this was kept: the day it was last saved as finished is the best there is.
+        let first = old?.finishedOn ?? (old?.finished == true ? old?.updatedAt : nil)
+        records[key] = ProgressRecord(position: position, duration: duration, updatedAt: date, finished: finished,
+                                      finishedOn: first ?? (finished ? date : nil))
+        AppFiles.save(records, to: "progress.json")
+        onChange?()
+    }
+
+    /// Before a finished book is played again: keeps the day it was finished, which Plex is about to forget.
+    func keepFinishDate(_ key: String, _ date: Date) {
+        guard records[key]?.finishedOn == nil else { return }
+        var record = records[key] ?? ProgressRecord(position: 0, duration: 0, updatedAt: .distantPast)
+        record.finishedOn = date
+        records[key] = record
         AppFiles.save(records, to: "progress.json")
         onChange?()
     }

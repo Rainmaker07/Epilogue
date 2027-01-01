@@ -69,7 +69,13 @@ struct EbookPage: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: size * 0.7) {
                     ForEach(ebook.chapters[chapter].paragraphs, id: \.self) { index in
-                        paragraphView(index, current: highlights ? current : nil).id(index)
+                        EbookParagraph(
+                            ebook: ebook, index: index,
+                            current: highlights ? current.flatMap { ebook.paragraphs[index].sentences.contains($0) ? $0 : nil } : nil,
+                            size: size, theme: theme, mark: theme.highlight(cover: cover, accent: accent)
+                        )
+                        .equatable()
+                        .id(index)
                     }
                 }
                 .padding(.horizontal, 26)
@@ -88,24 +94,6 @@ struct EbookPage: View {
             if let sentence = Int(url.lastPathComponent) { play(sentence) }
             return .handled
         })
-    }
-
-    private func paragraphView(_ index: Int, current: Int?) -> some View {
-        let paragraph = ebook.paragraphs[index]
-        var text = AttributedString()
-        for sentence in paragraph.sentences {
-            var piece = AttributedString(ebook.sentences[sentence].text)
-            piece.link = URL(string: "epilogue-sentence://play/\(sentence)")
-            if sentence == current { piece.backgroundColor = theme.highlight(cover: cover, accent: accent) }
-            text += piece
-            if sentence + 1 < paragraph.sentences.upperBound { text += AttributedString(" ") }
-        }
-        return Text(text)
-            .font(paragraph.isHeading ? Font.display(size: size + 5, .bold) : Font.display(size: size))
-            .lineSpacing(size * 0.3)
-            // The sentences are links only so they can be tapped; they look like ordinary text.
-            .tint(theme.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func play(_ sentence: Int) {
@@ -127,6 +115,39 @@ struct EbookPage: View {
     }
 }
 
+/// One paragraph of the ebook, drawn again only when its own marking changes.
+private struct EbookParagraph: View, Equatable {
+    let ebook: EbookText
+    let index: Int
+    let current: Int?
+    let size: Double
+    let theme: ReaderTheme
+    let mark: Color
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.index == b.index && a.current == b.current && a.size == b.size && a.theme == b.theme && a.mark == b.mark
+            && a.ebook.words.count == b.ebook.words.count
+    }
+
+    var body: some View {
+        let paragraph = ebook.paragraphs[index]
+        var text = AttributedString()
+        for sentence in paragraph.sentences {
+            var piece = AttributedString(ebook.sentences[sentence].text)
+            piece.link = URL(string: "epilogue-sentence://play/\(sentence)")
+            if sentence == current { piece.backgroundColor = mark }
+            text += piece
+            if sentence + 1 < paragraph.sentences.upperBound { text += AttributedString(" ") }
+        }
+        return Text(text)
+            .font(paragraph.isHeading ? Font.display(size: size + 5, .bold) : Font.display(size: size))
+            .lineSpacing(size * 0.3)
+            // The sentences are links only so they can be tapped; they look like ordinary text.
+            .tint(theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// What was heard, in paragraphs with their times; the spoken word is marked.
 struct TranscriptPage: View {
     @Environment(PlayerEngine.self) private var player
@@ -142,7 +163,10 @@ struct TranscriptPage: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(paragraphs) { paragraph in
-                        row(paragraph, isCurrent: paragraph.id == current).id(paragraph.id)
+                        TranscriptRow(paragraph: paragraph, position: paragraph.id == current ? position : nil,
+                                      size: size, accent: accent) { player.seek(to: paragraph.start, play: true) }
+                            .equatable()
+                            .id(paragraph.id)
                     }
                 }
                 .padding(.horizontal, 26)
@@ -157,14 +181,27 @@ struct TranscriptPage: View {
         }
         .foregroundStyle(.white)
     }
+}
 
-    private func row(_ paragraph: TranscriptParagraph, isCurrent: Bool) -> some View {
-        Button { player.seek(to: paragraph.start, play: true) } label: {
+/// One paragraph of the transcript. Only the one being spoken gets the position, so the others stay as drawn.
+private struct TranscriptRow: View, Equatable {
+    let paragraph: TranscriptParagraph
+    let position: TimeInterval?
+    let size: Double
+    let accent: Color
+    let play: () -> Void
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.paragraph == b.paragraph && a.position == b.position && a.size == b.size && a.accent == b.accent
+    }
+
+    var body: some View {
+        Button(action: play) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(TimeFormat.clock(paragraph.start))
                     .font(.ui(.caption, .semibold).monospacedDigit())
                     .foregroundStyle(accent)
-                Text(words(paragraph, isCurrent: isCurrent))
+                Text(words)
                     .font(.display(size: size))
                     .lineSpacing(size * 0.3)
                     .multilineTextAlignment(.leading)
@@ -175,14 +212,13 @@ struct TranscriptPage: View {
         .buttonStyle(.plain)
     }
 
-    private func words(_ paragraph: TranscriptParagraph, isCurrent: Bool) -> AttributedString {
-        let position = player.position
+    private var words: AttributedString {
         var text = AttributedString()
         for sentence in paragraph.sentences {
             let start = sentence.first?.start ?? 0
             let end = sentence.last?.end ?? 0
-            let speaking = isCurrent && position >= start - 0.2 && position < end + 0.3
-            let spoken = speaking ? sentence.last(where: { $0.start <= position + 0.1 })?.start : nil
+            let speaking = position.map { $0 >= start - 0.2 && $0 < end + 0.3 } ?? false
+            let spoken = speaking ? sentence.last(where: { $0.start <= (position ?? 0) + 0.1 })?.start : nil
             for word in sentence {
                 var piece = AttributedString(word.text)
                 piece.foregroundColor = speaking ? Color.white : Color.white.opacity(0.62)

@@ -259,6 +259,7 @@ struct DownloadsView: View {
         }
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: cellular) { downloads.cellularSettingChanged() }
         .confirmationDialog("Remove everything you downloaded?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Remove All", role: .destructive) { downloads.removeAll() }
         }

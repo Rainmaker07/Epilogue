@@ -70,7 +70,22 @@ final class PlexReports {
             // An old position must not undo what was listened to on another device since.
             if !waiting[index].checked, Date().timeIntervalSince(waiting[index].date) > 120 {
                 let book = waiting[index].book
-                guard let plex = try? await server.metadata(book) else { return }
+                let plex: PlexMetadata?
+                do {
+                    plex = try await server.metadata(book)
+                } catch PlexError.http(let code) where code == 400 || code == 404 {
+                    // It was deleted from the server: nothing about it can be delivered.
+                    waiting.removeAll { $0.book == book && $0.machine == server.machineIdentifier }
+                    save()
+                    continue
+                } catch {
+                    return
+                }
+                guard let plex else {
+                    waiting.removeAll { $0.book == book && $0.machine == server.machineIdentifier }
+                    save()
+                    continue
+                }
                 let played = TimeInterval(plex.lastViewedAt ?? 0)
                 waiting.removeAll { $0.book == book && !$0.checked && $0.kind == .progress && played > $0.date.timeIntervalSince1970 + 5 }
                 for position in waiting.indices where waiting[position].book == book { waiting[position].checked = true }

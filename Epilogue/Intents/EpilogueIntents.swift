@@ -49,8 +49,14 @@ struct BookQuery: EntityStringQuery {
         }
     }
 
+    @MainActor
     func suggestedEntities() async throws -> [BookEntity] {
-        Array(await libraryEntities().prefix(30))
+        // Siri only knows the names listed here: the books you're reading first, then the rest.
+        _ = await libraryEntities()
+        let model = AppContext.shared.model
+        var seen = Set<String>()
+        return (model.continueListening + model.books).filter { seen.insert($0.id).inserted }
+            .prefix(200).map { BookEntity(book: $0) }
     }
 }
 
