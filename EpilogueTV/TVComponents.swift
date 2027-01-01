@@ -34,6 +34,34 @@ struct TVPillStyle: ButtonStyle {
     }
 }
 
+/// Covers stay their size when focused; `tvFocusRing` marks the one you're on.
+struct TVCoverStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+private struct TVFocusRing: ViewModifier {
+    let radius: CGFloat
+    let style: RoundedCornerStyle
+    @Environment(\.isFocused) private var focused
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            RoundedRectangle(cornerRadius: radius + 8, style: style)
+                .stroke(.white, lineWidth: 6)
+                .padding(-8)
+                .opacity(focused ? 1 : 0)
+        }
+    }
+}
+
+extension View {
+    func tvFocusRing(radius: CGFloat = 14, style: RoundedCornerStyle = .continuous) -> some View {
+        modifier(TVFocusRing(radius: radius, style: style))
+    }
+}
+
 /// A circle around one symbol.
 struct TVRoundStyle: ButtonStyle {
     var size: CGFloat = 88

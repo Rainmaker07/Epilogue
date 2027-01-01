@@ -359,30 +359,27 @@ struct TVFullPlayer: View {
         activity += 1
     }
 
+    /// The whole cover, never cropped: above the controls, and larger once they've faded.
     private var backdrop: some View {
-        Color.clear
-            .overlay {
+        player.cover.color
+            .overlay(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom))
+            .overlay(alignment: .top) {
                 if let artwork = player.artwork {
-                    Image(uiImage: artwork).resizable().scaledToFill()
-                } else {
-                    player.cover.color
+                    Image(uiImage: artwork)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .shadow(color: .black.opacity(0.4), radius: 30, y: 18)
+                        .padding(.top, 60)
+                        .padding(.bottom, hidden ? 60 : 470)
                 }
-            }
-            .clipped()
-            .overlay {
-                LinearGradient(colors: [player.cover.color.opacity(0.1), player.cover.color.opacity(0.85), .black.opacity(0.92)],
-                               startPoint: .top, endPoint: .bottom)
-                    .opacity(hidden ? 0.45 : 1)
             }
             .ignoresSafeArea()
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 30) {
-            HStack(alignment: .bottom, spacing: 36) {
-                TVArtwork(side: 200, radius: 16)
-                TVSongTitle()
-            }
+            TVSongTitle()
             TVScrubber()
             HStack(spacing: 24) {
                 Spacer()

@@ -37,12 +37,13 @@ struct TVGroupCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 TVCover(url: model.imageURL(group.books.first?.thumb), title: group.name)
                     .frame(width: 260, height: 260)
+                    .tvFocusRing()
                 Text(group.name).font(.ui(.callout, .semibold)).lineLimit(1)
                 Text("\(group.books.count) book\(group.books.count == 1 ? "" : "s")").font(.ui(.caption)).foregroundStyle(.secondary)
             }
             .frame(width: 260)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TVCoverStyle())
     }
 }
 
@@ -400,11 +401,12 @@ struct TVArtistCard: View {
                 TVCover(url: model.imageURL(artist.thumb), title: artist.title)
                     .frame(width: 260, height: 260)
                     .clipShape(Circle())
+                    .tvFocusRing(radius: 130, style: .circular)
                 Text(artist.title).font(.ui(.callout, .semibold)).lineLimit(1)
             }
             .frame(width: 260)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TVCoverStyle())
     }
 }
 

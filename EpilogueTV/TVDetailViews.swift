@@ -633,13 +633,14 @@ struct TVGroupDetail: View {
                                 .padding(10)
                         }
                     }
+                    .tvFocusRing()
                 Text(book.title).font(.ui(.callout, .semibold)).lineLimit(2)
                 Text(status(book)).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 TVBar(fraction: model.isFinished(book) ? 1 : (model.progress(for: book) ?? 0), height: 6)
             }
             .frame(width: 260)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TVCoverStyle())
     }
 
     private func carryOn(_ book: PlexMetadata) {

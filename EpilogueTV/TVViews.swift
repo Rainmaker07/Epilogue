@@ -229,12 +229,13 @@ struct TVCoverButton: View {
                     .overlay(alignment: .topTrailing) {
                         if !music, let progress = model.progress(for: item) { TVRing(progress: progress) }
                     }
+                    .tvFocusRing()
                 Text(item.title).font(.ui(.callout, .semibold)).lineLimit(1)
                 Text(caption).font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: 260)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TVCoverStyle())
     }
 }
 
@@ -258,8 +259,9 @@ struct TVHeroCard: View {
             }
             .frame(width: 760, height: 430)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .tvFocusRing(radius: 28)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TVCoverStyle())
     }
 }
 
