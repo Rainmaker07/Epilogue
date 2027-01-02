@@ -230,13 +230,13 @@ struct PlaylistDetailView: View {
             List {
                 Section {
                     VStack(spacing: 14) {
-                        CoverView(url: model.imageURL(playlist.composite, size: 600), title: playlist.title, cornerRadius: 14)
+                        PlaylistCover(playlist: playlist, size: 600, cornerRadius: 14, title: playlist.title)
                             .frame(maxWidth: 220)
                             .shadow(color: .black.opacity(0.3), radius: 18, y: 10)
                         Text(playlist.title)
                             .font(.display(.title, .bold))
                             .multilineTextAlignment(.center)
-                        Text("\(tracks.count) songs · \(TimeFormat.duration(tracks.reduce(0) { $0 + $1.duration }))")
+                        Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s") · \(TimeFormat.duration(tracks.reduce(0) { $0 + $1.duration }))")
                             .font(.ui(.subheadline))
                             .foregroundStyle(.secondary)
                         HStack(spacing: 10) {

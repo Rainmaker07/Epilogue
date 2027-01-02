@@ -21,9 +21,13 @@ struct MusicHomeView: View {
                                 ForEach(music.playlists.prefix(12), id: \.ratingKey) { playlist in
                                     NavigationLink(value: MusicRoute.playlist(playlist.ratingKey)) {
                                         VStack(alignment: .leading, spacing: 8) {
-                                            CoverView(url: model.imageURL(playlist.composite, size: 400), title: playlist.title)
+                                            PlaylistCover(playlist: playlist, title: playlist.title)
                                                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
-                                            LongTitle(text: playlist.title).font(.ui(.subheadline, .semibold))
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                LongTitle(text: playlist.title).font(.ui(.subheadline, .semibold))
+                                                PlaylistLibraryName(playlist: playlist)
+                                                    .font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                                            }
                                         }
                                         .frame(width: 150)
                                     }
@@ -240,13 +244,17 @@ struct PlaylistsView: View {
         List(model.music.playlists, id: \.ratingKey) { playlist in
             NavigationLink(value: MusicRoute.playlist(playlist.ratingKey)) {
                 HStack(spacing: 14) {
-                    CoverView(url: model.imageURL(playlist.composite, size: 160), title: "", cornerRadius: 8)
+                    PlaylistCover(playlist: playlist, size: 160, cornerRadius: 8)
                         .frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 2) {
                         LongTitle(text: playlist.title).font(.ui(.headline))
-                        Text("\(playlist.leafCount ?? 0) songs\(playlist.smart == true ? " · Smart" : "")")
-                            .font(.ui(.subheadline))
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 0) {
+                            Text("\(playlist.leafCount ?? 0) song\(playlist.leafCount == 1 ? "" : "s")\(playlist.smart == true ? " · Smart" : "")")
+                            PlaylistLibraryName(playlist: playlist, prefix: " · ")
+                        }
+                        .font(.ui(.subheadline))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     }
                 }
                 .padding(.vertical, 2)
