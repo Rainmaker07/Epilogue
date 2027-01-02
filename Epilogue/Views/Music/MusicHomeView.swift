@@ -23,11 +23,7 @@ struct MusicHomeView: View {
                                         VStack(alignment: .leading, spacing: 8) {
                                             PlaylistCover(playlist: playlist, title: playlist.title)
                                                 .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                LongTitle(text: playlist.title).font(.ui(.subheadline, .semibold))
-                                                PlaylistLibraryName(playlist: playlist)
-                                                    .font(.ui(.caption)).foregroundStyle(.secondary).lineLimit(1)
-                                            }
+                                            LongTitle(text: playlist.title).font(.ui(.subheadline, .semibold))
                                         }
                                         .frame(width: 150)
                                     }
@@ -248,13 +244,10 @@ struct PlaylistsView: View {
                         .frame(width: 56, height: 56)
                     VStack(alignment: .leading, spacing: 2) {
                         LongTitle(text: playlist.title).font(.ui(.headline))
-                        HStack(spacing: 0) {
-                            Text("\(playlist.leafCount ?? 0) song\(playlist.leafCount == 1 ? "" : "s")\(playlist.smart == true ? " · Smart" : "")")
-                            PlaylistLibraryName(playlist: playlist, prefix: " · ")
-                        }
-                        .font(.ui(.subheadline))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        let count = model.music.songCount(playlist)
+                        Text("\(count) song\(count == 1 ? "" : "s")\(playlist.smart == true ? " · Smart" : "")")
+                            .font(.ui(.subheadline))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 2)

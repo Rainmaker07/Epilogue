@@ -57,14 +57,13 @@ struct PlaylistCover: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .accessibilityHidden(true)
-            .task(id: "\(playlist.ratingKey)-\(playlist.updatedAt ?? 0)-\(playlist.leafCount ?? 0)") { await load() }
+            .task(id: "\(playlist.ratingKey)-\(playlist.updatedAt ?? 0)-\(model.music.songCount(playlist))") { await load() }
     }
 
     /// The saved song list first, so the picture is there at once and offline; then the server's.
     private func load() async {
-        guard let server = model.server else { return }
-        if let saved = await server.cachedItemsAsync("playlist-\(playlist.ratingKey)") { await show(saved.first) }
-        if let fresh = try? await server.cachedPlaylistItems(playlist.ratingKey) { await show(fresh.first) }
+        if let saved = try? await model.music.items(ofPlaylist: playlist.ratingKey, preferCache: true) { await show(saved.first) }
+        if let fresh = try? await model.music.items(ofPlaylist: playlist.ratingKey) { await show(fresh.first) }
     }
 
     private func show(_ song: PlexMetadata?) async {
@@ -73,29 +72,5 @@ struct PlaylistCover: View {
               let loaded = await ImagePipeline.shared.image(for: url) else { return }
         thumb = path
         image = loaded
-    }
-}
-
-/// When two playlists have the same name, says which library each one's songs are from.
-struct PlaylistLibraryName: View {
-    let playlist: PlexMetadata
-    var prefix = ""
-    @Environment(AppModel.self) private var model
-    @State private var name: String?
-
-    var body: some View {
-        Group {
-            if let name { Text(prefix + name) }
-        }
-        .task(id: "\(playlist.ratingKey)-\(playlist.leafCount ?? 0)") {
-            let music = model.music
-            guard music.playlists.filter({ $0.title == playlist.title }).count > 1, let server = model.server,
-                  let section = (try? await server.cachedPlaylistItems(playlist.ratingKey, preferCache: true))?.first?.librarySectionID,
-                  let index = music.sectionIDs.firstIndex(of: section), music.sectionTitles.indices.contains(index) else {
-                name = nil
-                return
-            }
-            name = music.sectionTitles[index]
-        }
     }
 }

@@ -249,7 +249,7 @@ struct PlaylistDetailView: View {
                             }
                             .buttonStyle(.plain)
                             MusicDownloadButton(key: model.music.playlistKey(playlistID), title: playlist.title) {
-                                try await model.server?.cachedPlaylistItems(playlistID) ?? []
+                                try await model.music.items(ofPlaylist: playlistID)
                             }
                         }
                         .disabled(tracks.isEmpty)
@@ -356,11 +356,11 @@ struct PlaylistDetailView: View {
     }
 
     private func load() async {
-        if let cached = try? await model.server?.cachedPlaylistItems(playlistID, preferCache: true) {
+        if let cached = try? await model.music.items(ofPlaylist: playlistID, preferCache: true) {
             items = cached.filter { $0.part != nil }
             loaded = true
         }
-        if let fetched = try? await model.server?.cachedPlaylistItems(playlistID) { items = fetched.filter { $0.part != nil } }
+        if let fetched = try? await model.music.items(ofPlaylist: playlistID) { items = fetched.filter { $0.part != nil } }
         loaded = true
     }
 }

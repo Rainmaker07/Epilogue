@@ -30,6 +30,9 @@ final class MusicLibrary {
     @ObservationIgnored private var cacheTask: Task<Void, Never>?
     @ObservationIgnored private var lastRefresh = Date.distantPast
     private(set) var playlists: [PlexMetadata] = []
+    /// Plex's automatic playlists that share a name are shown as one: the id that stands for them, to all of theirs.
+    private(set) var twins: [String: [String]] = [:]
+    private var twinCounts: [String: Int] = [:]
     private(set) var isLoading = false
     private(set) var isLoadingTracks = false
     private(set) var tracksLoaded = false
@@ -77,6 +80,8 @@ final class MusicLibrary {
         albums = []
         tracks = []
         playlists = []
+        twins = [:]
+        twinCounts = [:]
         tracksLoaded = false
         loadedSection = nil
         lastRefresh = .distantPast
@@ -153,7 +158,7 @@ final class MusicLibrary {
         if let cachedPlaylists = server.cachedItems("playlists") {
             // Only playlists already known to be music; the rest are sorted out by loadPlaylists().
             let known = savedPlaylistVerdicts
-            playlists = cachedPlaylists.filter { known[playlistStamp($0, server: server)] == true }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            playlists = combined(cachedPlaylists.filter { known[playlistStamp($0, server: server)] == true })
         }
     }
 
@@ -255,7 +260,42 @@ final class MusicLibrary {
         // The library was changed while this was loading: a newer load takes over.
         guard sections == sectionIDs else { return }
         defaults.set(verdicts, forKey: Self.verdictsKey)
-        playlists = music.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        playlists = combined(music)
+    }
+
+    /// Sorted by name, with automatic playlists of the same name (Plex can have "❤️ Tracks" twice) made one.
+    private func combined(_ list: [PlexMetadata]) -> [PlexMetadata] {
+        var same: [String: [PlexMetadata]] = [:]
+        for playlist in list where playlist.smart == true { same[playlist.title, default: []].append(playlist) }
+        var ids: [String: [String]] = [:]
+        var counts: [String: Int] = [:]
+        var hidden = Set<String>()
+        for group in same.values where group.count > 1 {
+            // The oldest stands for them, so a download of it keeps its name from one start to the next.
+            let ordered = group.map(\.ratingKey).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            ids[ordered[0]] = ordered
+            counts[ordered[0]] = group.reduce(0) { $0 + ($1.leafCount ?? 0) }
+            hidden.formUnion(ordered.dropFirst())
+        }
+        twins = ids
+        twinCounts = counts
+        return list.filter { !hidden.contains($0.ratingKey) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    func songCount(_ playlist: PlexMetadata) -> Int { twinCounts[playlist.ratingKey] ?? playlist.leafCount ?? 0 }
+
+    /// A playlist's songs; for a combined one, those of each, every song once.
+    func items(ofPlaylist id: String, preferCache: Bool = false) async throws -> [PlexMetadata] {
+        guard let server else { return [] }
+        guard let all = twins[id] else { return try await server.cachedPlaylistItems(id, preferCache: preferCache) }
+        var seen = Set<String>()
+        var result: [PlexMetadata] = []
+        for one in all {
+            let items = try await server.cachedPlaylistItems(one, preferCache: preferCache)
+            result += items.filter { seen.insert($0.ratingKey).inserted }
+        }
+        return result
     }
 
     // MARK: Music or audiobook playlist
